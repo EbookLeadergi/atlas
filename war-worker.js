@@ -7718,7 +7718,11 @@ return (function wrapper(L){
  const out=[];const ring=n=>{const r=n.Contour().map(p=>[(p.X+ox)/SCALE,(p.Y+oy)/SCALE]);if(r.length)r.push(r[0].slice());return r};
  function walk(node){for(const child of node.m_Childs){const r=ring(child);if(!child.IsHoleNode()&&r.length>=4){out.push([r,...child.m_Childs.filter(n=>n.IsHoleNode()).map(ring).filter(r=>r.length>=4)])}walk(child)}}walk(tree);return out;
  }
- return{union:(...args)=>execute(L.ClipType.ctUnion,args.flat(),[]),difference:(a,b)=>execute(L.ClipType.ctDifference,a,b),intersection:(a,b)=>execute(L.ClipType.ctIntersection,a,b)}
+ const boxes=new WeakMap();function bb(poly){let v=boxes.get(poly);if(v)return v;v=[Infinity,Infinity,-Infinity,-Infinity];for(const p of poly[0]||[]){v[0]=Math.min(v[0],p[0]);v[1]=Math.min(v[1],p[1]);v[2]=Math.max(v[2],p[0]);v[3]=Math.max(v[3],p[1])}boxes.set(poly,v);return v}
+ const hit=(a,b)=>a[0]<=b[2]+1e-7&&a[2]>=b[0]-1e-7&&a[1]<=b[3]+1e-7&&a[3]>=b[1]-1e-7;
+ function split(a,b){const rows=[...a.map(p=>({p,side:0,b:bb(p)})),...b.map(p=>({p,side:1,b:bb(p)}))].sort((x,y)=>x.b[0]-y.b[0]);const parent=rows.map((_,i)=>i);const root=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i]}return i};let active=[];for(let i=0;i<rows.length;i++){const r=rows[i];active=active.filter(j=>rows[j].b[2]+1e-7>=r.b[0]);for(const j of active)if(hit(r.b,rows[j].b))parent[root(j)]=root(i);active.push(i)}const groups=new Map();for(let i=0;i<rows.length;i++){let k=root(i),g=groups.get(k);if(!g){g=[[],[]];groups.set(k,g)}g[rows[i].side].push(rows[i].p)}return groups.values()}
+ function run(op,a,b){if(a.length+b.length<5)return execute(op,a,b);const out=[];for(const [p,q] of split(a,b)){if(!p.length){if(op===L.ClipType.ctUnion)out.push(...execute(op,q,[]));continue}if(!q.length&&op===L.ClipType.ctIntersection)continue;if(!q.length&&op===L.ClipType.ctDifference){out.push(...p);continue}out.push(...execute(op,p,q))}return out}
+ return{union:(...args)=>run(L.ClipType.ctUnion,args.flat(),[]),difference:(a,b)=>run(L.ClipType.ctDifference,a,b),intersection:(a,b)=>run(L.ClipType.ctIntersection,a,b)}
 })(module.exports);})();
 
 const clip=vectorClip;
