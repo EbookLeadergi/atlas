@@ -7898,9 +7898,9 @@ return (function wrapper(L){
  const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
  function contactLines(A,B){
   // Spatial index is only for edge lookup, never territory quantization.
-  const binSize=.25,bins=new Map(),edges=[],edgeKeys=new Set(),tol=2e-6;
+  const binSize=.06,bins=new Map(),exact=new Set(),edges=[],edgeKeys=new Set(),tol=2e-6;const ek=(a,b)=>[a.map(x=>Math.round(x*1e7)).join(','),b.map(x=>Math.round(x*1e7)).join(',')].sort().join('/');
   function cells(a,b,fn){for(let x=Math.floor((Math.min(a[0],b[0])-tol)/binSize);x<=Math.floor((Math.max(a[0],b[0])+tol)/binSize);x++)for(let y=Math.floor((Math.min(a[1],b[1])-tol)/binSize);y<=Math.floor((Math.max(a[1],b[1])+tol)/binSize);y++)fn(x+','+y)}
-  for(const poly of B)for(const ring of poly)for(let i=1;i<ring.length;i++){const a=ring[i-1],b=ring[i];if(dist(a,b)<tol)continue;const e={a,b};cells(a,b,k=>{if(!bins.has(k))bins.set(k,[]);bins.get(k).push(e)})}
+  for(const poly of B)for(const ring of poly)for(let i=1;i<ring.length;i++){const a=ring[i-1],b=ring[i];if(dist(a,b)<tol)continue;const e={a,b};exact.add(ek(a,b));cells(a,b,k=>{if(!bins.has(k))bins.set(k,[]);bins.get(k).push(e)})}
   const junctions=new Map(),snap=1e-5;let nextNode=0;function nodeKey(p){const x=Math.floor(p[0]/snap),y=Math.floor(p[1]/snap);for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)for(const n of junctions.get(i+':'+j)||[])if(dist(p,n.p)<=snap)return n.id;const k=x+':'+y,n={id:String(nextNode++),p};if(!junctions.has(k))junctions.set(k,[]);junctions.get(k).push(n);return n.id}
   const add=(a,b)=>{const ka=nodeKey(a),kb=nodeKey(b);if(ka===kb)return;const k=ka+'>'+kb;if(edgeKeys.has(k))return;edgeKeys.add(k);edges.push({a,b,ka,kb,used:false})};
   for(const poly of A)for(let ri=0;ri<poly.length;ri++){
@@ -7908,7 +7908,7 @@ return (function wrapper(L){
    for(let i=1;i<ring.length;i++){
     let a=ring[i-1],b=ring[i];if(!forward)[a,b]=[b,a];
     const d=[b[0]-a[0],b[1]-a[1]],len=Math.hypot(...d);if(len<tol)continue;
-    const hits=new Set(),ranges=[];cells(a,b,k=>{for(const e of bins.get(k)||[])hits.add(e)});
+    if(exact.has(ek(a,b))){add(a,b);continue}const hits=new Set(),ranges=[];cells(a,b,k=>{for(const e of bins.get(k)||[])hits.add(e)});
     for(const e of hits){
      const u=[e.a[0]-a[0],e.a[1]-a[1]],v=[e.b[0]-a[0],e.b[1]-a[1]];
      if(Math.abs(cross(d,u))/len>tol||Math.abs(cross(d,v))/len>tol)continue;
@@ -7943,10 +7943,10 @@ return (function wrapper(L){
   const result=[];
   for(const o of w.orders){const old=oldLines.find(l=>l.id===o.line);if(!old||!o.targets?.length)continue;
    const src=old.p.slice(o.first,o.last+1);if(src.length!==o.targets.length||src.length<2)continue;
-   let fragments=0;
+   let fragments=0;const grid=new Map(),cell=.025,pad=.0021;for(let j=1;j<src.length;j++){const a=src[j-1],b=src[j];for(let x=Math.floor((Math.min(a[0],b[0])-pad)/cell);x<=Math.floor((Math.max(a[0],b[0])+pad)/cell);x++)for(let y=Math.floor((Math.min(a[1],b[1])-pad)/cell);y<=Math.floor((Math.max(a[1],b[1])+pad)/cell);y++){const k=x+':'+y;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(j)}}
    for(const l of newLines){let run=[];
     const flush=()=>{if(run.length>=2){const first=run[0].i,last=run[run.length-1].i,targets=run.map(x=>x.target),remaining=targets.reduce((a,p,i)=>a+dist(p,l.p[first+i]),0)/targets.length,progress=clamp(1-remaining/Math.max(o.initial,.000001),0,1);result.push({...o,id:fragments++?uid():o.id,line:l.id,first,last,targets,remaining,progress,status:remaining<.001?'reached':'active'})}run=[]};
-    for(let i=0;i<l.p.length;i++){const p=l.p[i];let best=null;for(let j=1;j<src.length;j++){const q=projection(p,src[j-1],src[j]);if(!best||q.d<best.d)best={...q,j}}
+    for(let i=0;i<l.p.length;i++){const p=l.p[i];let best=null;for(const j of grid.get(Math.floor(p[0]/cell)+':'+Math.floor(p[1]/cell))||[]){const q=projection(p,src[j-1],src[j]);if(!best||q.d<best.d)best={...q,j}}
      if(!best||best.d>.002){flush();continue}
      run.push({i,target:lerp(o.targets[best.j-1],o.targets[best.j],best.t)})
     }flush()
@@ -8022,7 +8022,7 @@ return (function wrapper(L){
  const currentWar=()=>{state();return S.wars.find(w=>w.id===selectedWar&&countriesOf(w).includes(actor))||S.wars.find(w=>w.active&&countriesOf(w).includes(actor))||S.wars.find(w=>countriesOf(w).includes(actor))};
  function quad(a,b,c,d){const r=[a,b,d,c,a];let area=0;for(let i=1;i<r.length;i++)area+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return Math.abs(area)>1e-12?[[r]]:null}
  function valid(p,q,w,side){const enemy=side===w.a?w.b:w.a;for(const t of [.1,.25,.5,.75,1]){const c=rawControl(lerp(p,q,t));if(c!==enemy&&c!==side)return false}return true}
- const oGroup=o=>o.group||o.id;function advance(w,l,working,forces){const local=forces?.get(l.id)||{[w.a]:forcesTotal(w,w.a),[w.b]:forcesTotal(w,w.b)};
+ const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){const local=forces?.get(l.id)||{[w.a]:forcesTotal(w,w.a),[w.b]:forcesTotal(w,w.b)};
   const old=l.p,next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6,active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled');const autoA=w.auto[w.a]&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&country(w.b)?.mode!=='정지',pa=forcePower(w,w.a,local[w.a]),pb=forcePower(w,w.b,local[w.b]),today=day(),chance=pa+pb?clamp(pa/(pa+pb),.12,.88):.5,autoSide=hash(w.id+l.id+today)<chance?w.a:w.b,canAuto=autoSide===w.a?autoA&&pa>0:autoB&&pb>0;if(!active.length&&!canAuto)return 0;
   for(let i=0;i<old.length;i++){
    const p=old[i],span=Math.min(4,Math.max(1,Math.floor((old.length-1)/5))),left=closed?(i-span+old.length-1)%(old.length-1):Math.max(0,i-span),right=closed?(i+span)%(old.length-1):Math.min(old.length-1,i+span),v=normal(old[left],old[right]);if(closed&&i===old.length-1)continue;
@@ -8038,6 +8038,9 @@ return (function wrapper(L){
   if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
   const groups={[w.a]:[],[w.b]:[]};
   for(let i=1;i<old.length;i++){let sa=moved[i-1],sb=moved[i];if(!sa&&!sb)continue;let a=old[i-1],b=old[i],c=next[i-1],d=next[i];if(sa&&sb&&sa!==sb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1));let q=quad(a,x,c,x),r=quad(x,b,x,d);if(q)groups[sa===1?w.a:w.b].push(q);if(r)groups[sb===1?w.a:w.b].push(r)}else{let q=quad(a,b,c,d);if(q)groups[(sa||sb)===1?w.a:w.b].push(q)}}
+  const movement=moved.filter(Boolean).length;
+  if(!movement)return 0;
+  if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement});return movement}
   const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,localBox=[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001],def=working?localPolys(working[enemy],localBox,rect(localBox)):region(enemy,localBox);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
   if(!patches.length)return 0;
@@ -8047,8 +8050,21 @@ return (function wrapper(L){
   for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
   return moved.filter(Boolean).length
  }
+ function commitBatch(w,batch,working){
+  const patches=[];try{
+   for(const side of countriesOf(w)){const qs=batch.groups[side];if(!qs.length)continue;const enemy=side===w.a?w.b:w.a;
+    // One boolean operation per side against a shared start-of-turn area.
+    const swept=clip.union(...qs);if(!swept.length)continue;const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);if(area.length)patches.push({owner:side,polys:area,warVector:true,warId:w.id})}
+   if(!patches.length)return 0;
+   if(working){const oldA=working[w.a],oldB=working[w.b],pa=patches.find(p=>p.owner===w.a)?.polys||[],pb=patches.find(p=>p.owner===w.b)?.polys||[];
+    const a=union(subtract(oldA,pb),pa),b=union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
+   S.occ.push(...patches);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
+   for(const m of batch.moves){m.l.p=m.next;m.l.boundary=null;for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.l.p[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
+   return batch.moves.reduce((n,m)=>n+m.movement,0)
+  }catch(e){w.geometryError=String(e.message||e);return 0}
+ }
  const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);working={[w.a]:a,[w.b]:subtract(union(a,b),a)};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const forces=allocation(w);for(const l of lines)w.stats.changes+=advance(w,l,working,forces);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){assignCompanies();allocationCache.delete(w)}}if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}}
+const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
  tick=function(){const f=refresh;refresh=()=>{};try{legacyTick();warTurn()}finally{refresh=f}updateClock();const panel=$('right');if(W>720||panel.classList.contains?.('open')||!speed)renderInfo();draw()};$('step').onclick=tick;
  function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;speed=0;updateClock();setTool('waroffense')}
  setTool=function(t){legacySet(t);pending=null;if(t!=='wardeclare'){declareFrom=null;declareTargets.clear()}if(t==='unit')$('hint').textContent='아군 영토 터치 → 독립 중대 생성';if(['companymove','companyline','companyop'].includes(t))$('hint').textContent=t==='companyline'?'배치할 선을 여러 점으로 그리고 확정':'이동할 지점을 순서대로 터치하고 확정';if(t==='companyselect')$('hint').textContent='지도에서 중대 선택 · 다시 터치하면 해제';if(t==='wardeclare'){$('hint').textContent='지도에서 상대국 선택 → 선전포고 확정';$('finish').disabled=true}if(t==='waroffense'){$('hint').textContent='1. 현재 전선의 시작과 끝 지점을 터치하세요.';$('finish').disabled=true}};
