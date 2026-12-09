@@ -280,28 +280,121 @@ return module.exports;})();
   }
   w.lines=lines;w.stats.front=lines.length;return lines;
  }
- function ensure(w){return w.lines||seed(w)}
+
+ // ATLAS 4.1: vector territory is authoritative; lines are derived topology.
+ function lineLength(l){return l.slice(1).reduce((a,p,i)=>a+dist(p,l[i]),0)}
+ function areaRing(r){let a=0;for(let i=1;i<r.length;i++)a+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return a/2}
+ function lineBounds(lines,pad=.30){const b=[Infinity,Infinity,-Infinity,-Infinity];for(const l of lines)for(const p of l.p){b[0]=Math.min(b[0],p[0]);b[1]=Math.min(b[1],p[1]);b[2]=Math.max(b[2],p[0]);b[3]=Math.max(b[3],p[1])}return b.every(Number.isFinite)?[b[0]-pad,b[1]-pad,b[2]+pad,b[3]+pad]:null}
+ const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+ function contactLines(A,B){
+  // Spatial index is only for edge lookup, never territory quantization.
+  const binSize=.25,bins=new Map(),edges=[],edgeKeys=new Set(),tol=2e-7;
+  function cells(a,b,fn){for(let x=Math.floor((Math.min(a[0],b[0])-tol)/binSize);x<=Math.floor((Math.max(a[0],b[0])+tol)/binSize);x++)for(let y=Math.floor((Math.min(a[1],b[1])-tol)/binSize);y<=Math.floor((Math.max(a[1],b[1])+tol)/binSize);y++)fn(x+','+y)}
+  for(const poly of B)for(const ring of poly)for(let i=1;i<ring.length;i++){const a=ring[i-1],b=ring[i];if(dist(a,b)<tol)continue;const e={a,b};cells(a,b,k=>{if(!bins.has(k))bins.set(k,[]);bins.get(k).push(e)})}
+  const nodeKey=p=>p.map(x=>Math.round(x*1e6)).join(':');
+  const add=(a,b)=>{const ka=nodeKey(a),kb=nodeKey(b);if(ka===kb)return;const k=ka+'>'+kb;if(edgeKeys.has(k))return;edgeKeys.add(k);edges.push({a,b,ka,kb,used:false})};
+  for(const poly of A)for(let ri=0;ri<poly.length;ri++){
+   const ring=poly[ri],forward=(areaRing(ring)>0)===(ri===0);
+   for(let i=1;i<ring.length;i++){
+    let a=ring[i-1],b=ring[i];if(!forward)[a,b]=[b,a];
+    const d=[b[0]-a[0],b[1]-a[1]],len=Math.hypot(...d);if(len<tol)continue;
+    const hits=new Set(),ranges=[];cells(a,b,k=>{for(const e of bins.get(k)||[])hits.add(e)});
+    for(const e of hits){
+     const u=[e.a[0]-a[0],e.a[1]-a[1]],v=[e.b[0]-a[0],e.b[1]-a[1]];
+     if(Math.abs(cross(d,u))/len>tol||Math.abs(cross(d,v))/len>tol)continue;
+     const t=(u[0]*d[0]+u[1]*d[1])/(len*len),z=(v[0]*d[0]+v[1]*d[1])/(len*len),lo=Math.max(0,Math.min(t,z)),hi=Math.min(1,Math.max(t,z));
+     if((hi-lo)*len>tol)ranges.push([lo,hi])
+    }
+    ranges.sort((a,b)=>a[0]-b[0]);const merged=[];for(const v of ranges){const last=merged[merged.length-1];if(last&&v[0]<=last[1]+tol/len)last[1]=Math.max(last[1],v[1]);else merged.push(v.slice())}
+    for(const [lo,hi] of merged)add(lerp(a,b,lo),lerp(a,b,hi));
+   }
+  }
+  const out=new Map(),incoming=new Map();for(const e of edges){if(!out.has(e.ka))out.set(e.ka,[]);out.get(e.ka).push(e);incoming.set(e.kb,(incoming.get(e.kb)||0)+1)}
+  function trace(start){
+   let e=start,raw=[e.a];let closed=false;
+   while(e&&!e.used){e.used=true;raw.push(e.b);if(e.kb===start.ka){raw[raw.length-1]=raw[0].slice();closed=true;break}const choices=(out.get(e.kb)||[]).filter(x=>!x.used);if(!choices.length)break;
+    if(choices.length===1)e=choices[0];else{const d=[e.b[0]-e.a[0],e.b[1]-e.a[1]];choices.sort((u,v)=>{const turn=x=>Math.atan2(cross(d,[x.b[0]-x.a[0],x.b[1]-x.a[1]]),d[0]*(x.b[0]-x.a[0])+d[1]*(x.b[1]-x.a[1]));return turn(v)-turn(u)});e=choices[0]}
+   }
+   if(raw.length<2||lineLength(raw)<.00001)return null;
+   const p=[raw[0]];for(let i=1;i<raw.length;i++){const n=Math.max(1,Math.ceil(dist(raw[i-1],raw[i])/.075));for(let j=1;j<=n;j++)p.push(lerp(raw[i-1],raw[i],j/n))}
+   if(closed)p[p.length-1]=p[0].slice();
+   return{id:'l'+uid(),p,origin:copy(p),closed,pocket:closed?(areaRing(p)>0?'a':'b'):null}
+  }
+  const lines=[];for(const e of edges)if(!e.used&&(incoming.get(e.ka)||0)===0){const l=trace(e);if(l)lines.push(l)}
+  for(const e of edges)if(!e.used){const l=trace(e);if(l)lines.push(l)}
+  return lines
+ }
+ function projection(p,a,b){const x=b[0]-a[0],y=b[1]-a[1],t=clamp(((p[0]-a[0])*x+(p[1]-a[1])*y)/(x*x+y*y||1),0,1);return{t,d:dist(p,lerp(a,b,t))}}
+ function remapOrders(w,oldLines,newLines){
+  const result=[];
+  for(const o of w.orders){const old=oldLines.find(l=>l.id===o.line);if(!old||!o.targets?.length)continue;
+   const src=old.p.slice(o.first,o.last+1);if(src.length!==o.targets.length||src.length<2)continue;
+   let fragments=0;
+   for(const l of newLines){let run=[];
+    const flush=()=>{if(run.length>=2){const first=run[0].i,last=run[run.length-1].i,targets=run.map(x=>x.target),remaining=targets.reduce((a,p,i)=>a+dist(p,l.p[first+i]),0)/targets.length,progress=clamp(1-remaining/Math.max(o.initial,.000001),0,1);result.push({...o,id:fragments++?uid():o.id,line:l.id,first,last,targets,remaining,progress,status:remaining<1e-5?'reached':'active'})}run=[]};
+    for(let i=0;i<l.p.length;i++){const p=l.p[i];let best=null;for(let j=1;j<src.length;j++){const q=projection(p,src[j-1],src[j]);if(!best||q.d<best.d)best={...q,j}}
+     if(!best||best.d>1e-5){flush();continue}
+     run.push({i,target:lerp(o.targets[best.j-1],o.targets[best.j],best.t)})
+    }flush()
+   }
+   if(!fragments&&o.status!=='reached')log('공세 구간 재편',name(o.side)+' · 기존 전선 소멸 또는 분리로 명령 종료','전쟁')
+  }
+  w.orders=result
+ }
+ function rebuild(w,oldLines,box){
+  if(!box)return oldLines;
+  const A=region(w.a,box),B=region(w.b,box);
+  const lines=contactLines(A,B);
+  // Preserve exact order vertices along an unchanged boundary. Remap only if topology/geometry changed.
+  function sameBoundary(old,newer){if(old.length!==newer.length)return false;const all= new Set(newer.flatMap(l=>l.p.map(p=>key(p))));const allOld=new Set(old.flatMap(l=>l.p.map(p=>key(p))));return all.size===allOld.size&&[...all].every(k=>allOld.has(k))}
+  if(sameBoundary(oldLines,lines)){for(const l of oldLines){l.closed=l.p.length>3&&dist(l.p[0],l.p[l.p.length-1])<1e-6;l.pocket=l.closed?(areaRing(l.p)>0?'a':'b'):null}return oldLines}
+  remapOrders(w,oldLines,lines);
+  return lines
+ }
+ function compactWar(w){
+  // Coalesce consecutive vector edits from this war, preserving edit chronology.
+  let i=S.occ.length;while(i>0&&S.occ[i-1].warId===w.id)i--;
+  if(S.occ.length-i<6)return;
+  const groups=new Map();try{
+   for(const o of S.occ.slice(i)){for(const [owner,p] of groups)if(owner!==o.owner)groups.set(owner,subtract(p,o.polys));groups.set(o.owner,union(groups.get(o.owner)||[],o.polys))}
+   S.occ=S.occ.slice(0,i).concat([...groups].filter(([_,p])=>p.length).map(([owner,polys])=>({owner,polys,warVector:true,warId:w.id})))
+  }catch(e){w.geometryError=String(e.message||e)}
+ }
+ function reconcile(w,previous,box){
+  const prior=w.topology||{open:0,pockets:0,total:0};
+  try{w.lines=rebuild(w,previous,box)}catch(e){w.geometryError=String(e.message||e);return}
+  const pockets=w.lines.filter(l=>l.closed),open=w.lines.length-pockets.length;
+  w.topology={open,pockets:pockets.length,total:w.lines.length,a:pockets.filter(l=>l.pocket==='a').length,b:pockets.filter(l=>l.pocket==='b').length};
+  if(w.topology.pockets>prior.pockets)log('포위망 형성',name(w.a)+' / '+name(w.b)+' · 고립 전선 '+w.topology.pockets+'개','전쟁');
+  if(w.topology.pockets<prior.pockets)log('포위망 변화','포위망 연결 해제 또는 고립 지역 소멸','전쟁');
+  if(prior.total&&w.topology.total<prior.total)log('전선 통합','분리된 접촉선이 연결되거나 소멸','전쟁');
+  w.stats.front=w.lines.length
+ }
+
+ function ensure(w){if(!w.lines){seed(w);const b=lineBounds(w.lines);if(b)reconcile(w,w.lines,b)}return w.lines}
  function newWar(a,b){if(a===b||!country(a)||!country(b)||allied(a,b))return null;state();let existing=S.wars.find(w=>w.active&&pair(w,a,b));if(existing)return existing;snapshot();
-  const w={id:'w'+uid(),a,b,active:true,start:date(),days:0,power:{[a]:100,[b]:100},auto:{[a]:true,[b]:true},orders:[],taken:{[a]:0,[b]:0},stats:{front:0,changes:0},lines:null};S.wars.push(w);seed(w);selectedWar=w.id;log('전쟁 발발',name(a)+' ↔ '+name(b),'전쟁');return w}
+  const w={id:'w'+uid(),a,b,active:true,start:date(),days:0,power:{[a]:100,[b]:100},auto:{[a]:true,[b]:true},orders:[],taken:{[a]:0,[b]:0},stats:{front:0,changes:0},lines:null};S.wars.push(w);seed(w);const initialBox=lineBounds(w.lines);if(initialBox)reconcile(w,w.lines,initialBox);selectedWar=w.id;log('전쟁 발발',name(a)+' ↔ '+name(b),'전쟁');return w}
  function declare(){const a=actor,others=S.countries.filter(c=>c.id!==a&&!allied(a,c.id));if(!others.length){toast('선전포고할 국가가 없습니다.');return}modal('선전포고','<div class="field"><label>상대 국가</label><select id="war-target">'+options(others,others[0].id)+'</select></div><small>실제 접경선에서 자동 전선이 생성됩니다.</small>',()=>{const w=newWar(a,$('war-target').value);if(!w){toast('선전포고 불가');return}selectTab('front');refresh();toast(w.lines.length?'자동 전선 '+w.lines.length+'개 생성':'접경 없음 · 지상 전선 대기')})}
  const currentWar=()=>{state();return S.wars.find(w=>w.id===selectedWar&&countriesOf(w).includes(actor))||S.wars.find(w=>w.active&&countriesOf(w).includes(actor))||S.wars.find(w=>countriesOf(w).includes(actor))};
  function quad(a,b,c,d){const r=[a,b,d,c,a];let area=0;for(let i=1;i<r.length;i++)area+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return Math.abs(area)>1e-12?[[r]]:null}
  function valid(p,q,w,side){const enemy=side===w.a?w.b:w.a;for(const t of [.1,.25,.5,.75,1]){const c=rawControl(lerp(p,q,t));if(c!==enemy&&c!==side)return false}return true}
  function advance(w,l){
-  const old=l.p,next=old.map(p=>p.slice()),moved=old.map(()=>0),active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled');
+  const old=l.p,next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6,active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled');
   for(let i=0;i<old.length;i++){
-   const p=old[i],v=normal(old[Math.max(0,i-1)],old[Math.min(old.length-1,i+1)]);
+   const p=old[i],v=normal(old[i===0&&closed?old.length-2:Math.max(0,i-1)],old[i===old.length-1&&closed?1:Math.min(old.length-1,i+1)]);if(closed&&i===old.length-1)continue;
    const order=active.find(o=>i>=o.first&&i<=o.last);
    let side,goal,step;
    if(order){side=order.side;if(!w.auto[side]||country(side)?.mode==='정지')continue;goal=order.targets[i-order.first];const d=dist(p,goal);if(d<1e-6)continue;step=Math.min(d,.040);if(hash(w.id+l.id+i+day())>.82)continue;goal=lerp(p,goal,step/d)}
    else{const a=w.auto[w.a]&&country(w.a)?.mode!=='정지',b=w.auto[w.b]&&country(w.b)?.mode!=='정지';if(!a&&!b)continue;const pa=w.power[w.a]||100,pb=w.power[w.b]||100,h=hash(w.id+l.id+Math.floor(i/4)+day()),chance=clamp(pa/(pa+pb),.12,.88);side=h<chance?w.a:w.b;if(side===w.a&&!a||side===w.b&&!b)continue;step=.006+.012*hash(l.id+i+day());const sign=side===w.a?-1:1;goal=[p[0]+v[0]*step*sign,p[1]+v[1]*step*sign]}
    if(valid(p,goal,w,side)){next[i]=goal;moved[i]=side===w.a?1:-1}
   }
+  if(closed){next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}
   // Discard transitions whose swept midpoint would leave the two-party region.
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
+  if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
   const groups={[w.a]:[],[w.b]:[]};
   for(let i=1;i<old.length;i++){let sa=moved[i-1],sb=moved[i];if(!sa&&!sb)continue;let a=old[i-1],b=old[i],c=next[i-1],d=next[i];if(sa&&sb&&sa!==sb){const x=lerp(a,b,.5),y=lerp(c,d,.5);let q=quad(a,x,c,y),r=quad(x,b,y,d);if(q)groups[sa===1?w.a:w.b].push(q);if(r)groups[sb===1?w.a:w.b].push(r)}else{let q=quad(a,b,c,d);if(q)groups[(sa||sb)===1?w.a:w.b].push(q)}}
-  const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,def=region(enemy,[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001]);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true})}}
+  const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,def=region(enemy,[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001]);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
   if(!patches.length)return 0;
   // Commit vector area and matching line atomically.
@@ -310,9 +403,9 @@ return module.exports;})();
   for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
   return moved.filter(Boolean).length
  }
- function warTurn(){state();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};for(const l of lines)w.stats.changes+=advance(w,l);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 전선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}}
+ function warTurn(){state();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};const beforeBox=lineBounds(lines,.45);for(const l of lines)w.stats.changes+=advance(w,l);if(beforeBox){compactWar(w);reconcile(w,lines,beforeBox)}if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}}
  tick=function(){const f=refresh;refresh=()=>{};try{legacyTick();warTurn()}finally{refresh=f}refresh()};$('step').onclick=tick;
- function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;setTool('waroffense')}
+ function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;speed=0;updateClock();setTool('waroffense')}
  setTool=function(t){legacySet(t);pending=null;if(t==='waroffense'){$('hint').textContent='1. 현재 전선의 시작과 끝 지점을 터치하세요.';$('finish').disabled=true}};
  function nearest(w,p,only){let best=null;for(const l of ensure(w)){if(only&&l.id!==only)continue;for(let i=0;i<l.p.length;i++){let d=dist(l.p[i],p);if(!best||d<best.d)best={l,i,d}}}return best}
  clickMap=function(p){if(tool!=='waroffense'){legacyClick(p);return}const w=currentWar();if(!w?.active)return;
@@ -330,12 +423,12 @@ return module.exports;})();
   snapshot();w.orders=w.orders.filter(o=>o.line!==l.id||o.last<first||o.first>last);for(const o of w.orders)if(o.line===l.id&&o.first>last){o.first+=added;o.last+=added}
   l.p.splice(first,source.length,...newSource);
   w.orders.push({id:uid(),side:actor,line:l.id,first,last:newLast,goal,targets,initial,remaining:initial,progress:0,status:'active'});log('목표 전선 공세',name(actor)+' · 목표선 '+goal.length+'점','전쟁');setTool('select');refresh();toast('목표 전선 지정 완료 · 도달하면 해당 구간 정지')};
- window.atlasWarDraw=function(){if(!S)return;state();if(layers.politics&&view.z>5&&view.z<75&&String(S.mode).startsWith('historic')){const best=new Map();for(const c of S.claims){for(const poly of c.polys){if(!poly[0]?.length)continue;const b=bounds(poly[0]),area=(b[2]-b[0])*(b[3]-b[1]);if(area>(best.get(c.owner)?.area||0))best.set(c.owner,{area,p:[(b[0]+b[2])/2,(b[1]+b[3])/2]})}}const seen=[];for(const [id,o] of [...best].sort((a,b)=>b[1].area-a[1].area)){const q=project(o.p);if(o.area*view.z*view.z<700||q[0]<0||q[0]>W||q[1]<0||q[1]>H||seen.some(p=>dist(p,q)<60)||rawControl(o.p)!==id)continue;seen.push(q);textAt(name(id),o.p,view.z>25?14:11,'#f9f4e8')}}if(!layers.front)return;for(const w of S.wars.filter(w=>w.active)){for(const l of ensure(w)){strokeLine(l.p,'#393b39',3.5);strokeLine(l.p,'#eee8cf',1.4)}for(const o of w.orders){strokeLine(o.goal,'#554725',4,[6,4]);strokeLine(o.goal,'#fff0a4',2,[6,4]);const l=w.lines.find(l=>l.id===o.line);if(l){strokeLine(l.p.slice(o.first,o.last+1),color(o.side),3);if(view.z>8)textAt(o.status==='reached'?'목표 도달':'목표선 '+Math.round(o.progress*100)+'%',sample(o.goal,.5),12,'#fff0a4')}}}
+ window.atlasWarDraw=function(){if(!S)return;state();if(layers.politics&&view.z>5&&view.z<75&&String(S.mode).startsWith('historic')){const best=new Map();for(const c of S.claims){for(const poly of c.polys){if(!poly[0]?.length)continue;const b=bounds(poly[0]),area=(b[2]-b[0])*(b[3]-b[1]);if(area>(best.get(c.owner)?.area||0))best.set(c.owner,{area,p:[(b[0]+b[2])/2,(b[1]+b[3])/2]})}}const seen=[];for(const [id,o] of [...best].sort((a,b)=>b[1].area-a[1].area)){const q=project(o.p);if(o.area*view.z*view.z<700||q[0]<0||q[0]>W||q[1]<0||q[1]>H||seen.some(p=>dist(p,q)<60)||rawControl(o.p)!==id)continue;seen.push(q);textAt(name(id),o.p,view.z>25?14:11,'#f9f4e8')}}if(!layers.front)return;for(const w of S.wars.filter(w=>w.active)){for(const l of ensure(w)){strokeLine(l.p,'#393b39',3.5);strokeLine(l.p,l.closed?'#f1bd79':'#eee8cf',1.4);if(l.closed&&view.z>9){const b=bounds(l.p),p=[(b[0]+b[2])/2,(b[1]+b[3])/2];textAt(name(l.pocket==='a'?w.a:w.b)+' 포위',p,11,'#ffdb9a')}}for(const o of w.orders){strokeLine(o.goal,'#554725',4,[6,4]);strokeLine(o.goal,'#fff0a4',2,[6,4]);const l=w.lines.find(l=>l.id===o.line);if(l){strokeLine(l.p.slice(o.first,o.last+1),color(o.side),3);if(view.z>8)textAt(o.status==='reached'?'목표 도달':'목표선 '+Math.round(o.progress*100)+'%',sample(o.goal,.5),12,'#fff0a4')}}}
   if(tool==='waroffense'&&pending){const w=currentWar(),l=w?.lines.find(l=>l.id===pending.line);if(l&&pending.last!==null)strokeLine(l.p.slice(Math.min(pending.first,pending.last),Math.max(pending.first,pending.last)+1),'#fff1a4',5)}
  };
   function battlePanel(){const w=currentWar(),ws=S.wars.filter(w=>countriesOf(w).includes(actor));let h='<h3>WAR COMMAND / 전쟁 지휘</h3><div class="grid">'+button('declare-war','⚑ 선전포고','primary')+button('major-offensive','⌁ 대규모 공세')+'</div>';
   if(ws.length)h+='<div class="field"><label>전쟁 선택</label><select id="war-select">'+options(ws.map(w=>({id:w.id,name:name(w.a===actor?w.b:w.a)+(w.active?' · 전쟁 중':' · 휴전')})),w?.id)+'</select></div>';
-  if(w){const enemy=w.a===actor?w.b:w.a,activeOrders=w.orders.filter(o=>o.side===actor);h+='<h2>'+esc(name(actor))+' / '+esc(name(enemy))+'</h2><small>'+esc(w.start)+' · '+(w.active?'전쟁 중':'휴전')+' · '+w.days+'일</small><div class="statgrid">'+stat('활성 전선',w.stats.front)+stat('최근 이동 지점',w.stats.changes)+stat('아군 전선 변화',w.taken[actor]||0)+stat('상대 전선 변화',w.taken[enemy]||0)+'</div>'+field('아군 전쟁 강도 (게임 값)','war-power',w.power[actor])+field('상대 전쟁 강도 (게임 값)','war-enemy-power',w.power[enemy])+'<div class="grid">'+button('war-auto',w.auto[actor]?'자동 공세 끄기':'자동 공세 켜기')+button('war-peace','휴전 / 현 판도 유지')+'</div><h3 style="margin-top:15px">대규모 공세 설정</h3>' + '<small>현재 전선의 양 끝을 선택한 뒤 목표 전선을 그리세요. 해당 구간은 목표선 도달 시 정지하고 다른 구간은 자동 진행합니다.</small>'+activeOrders.map(o=>'<div class="item"><b>'+(o.status==='reached'?'목표 도달':'목표선 공세')+'</b><small> · '+Math.round(o.progress*100)+'%</small><button data-cancel-order="'+esc(o.id)+'">취소</button></div>').join('');
+  if(w){const enemy=w.a===actor?w.b:w.a,activeOrders=w.orders.filter(o=>o.side===actor);h+='<h2>'+esc(name(actor))+' / '+esc(name(enemy))+'</h2><small>'+esc(w.start)+' · '+(w.active?'전쟁 중':'휴전')+' · '+w.days+'일</small><div class="statgrid">'+stat('활성 전선',w.stats.front)+stat('최근 이동 지점',w.stats.changes)+stat('아군 전선 변화',w.taken[actor]||0)+stat('상대 전선 변화',w.taken[enemy]||0)+stat('고립 포위망',w.topology?.pockets||0)+stat('연결 전선',w.topology?.open??w.stats.front)+'</div>'+field('아군 전쟁 강도 (게임 값)','war-power',w.power[actor])+field('상대 전쟁 강도 (게임 값)','war-enemy-power',w.power[enemy])+'<div class="grid">'+button('war-auto',w.auto[actor]?'자동 공세 끄기':'자동 공세 켜기')+button('war-peace','휴전 / 현 판도 유지')+'</div><h3 style="margin-top:15px">대규모 공세 설정</h3>' + '<small>현재 전선의 양 끝을 선택한 뒤 목표 전선을 그리세요. 해당 구간은 목표선 도달 시 정지하고 다른 구간은 자동 진행합니다.</small>'+activeOrders.map(o=>'<div class="item"><b>'+(o.status==='reached'?'목표 도달':'목표선 공세')+'</b><small> · '+Math.round(o.progress*100)+'%</small><button data-cancel-order="'+esc(o.id)+'">취소</button></div>').join('');
   }else h+='<p class="muted">국가를 선택한 뒤 선전포고하세요. 직접 전선을 그릴 필요가 없습니다.</p>';
   const e=document.createElement('div');e.className='section war-command';e.innerHTML=h;$('info').prepend(e);
   bind('declare-war',declare);bind('major-offensive',operation);
@@ -353,5 +446,5 @@ return module.exports;})();
 
  layers.relief=false;layers.river=false;layers.city=false;for(const e of document.querySelectorAll('[data-layer]'))if(['relief','river','city'].includes(e.dataset.layer))e.checked=false;
  makeWorld=function(mode){legacyWorld(mode);state();refresh()};
- $('legend').textContent='국가 색상 · 연속 벡터 전선 ━ · 목표 전선 ┄';refresh();
+ $('legend').textContent='실효 지배 접촉선 ━ · 포위 전선 ━ · 목표 전선 ┄';refresh();
 })();
