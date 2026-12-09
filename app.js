@@ -7917,7 +7917,7 @@ return (function wrapper(L){
    while(e&&!e.used){e.used=true;raw.push(e.b);if(e.kb===start.ka){raw[raw.length-1]=raw[0].slice();closed=true;break}const choices=(out.get(e.kb)||[]).filter(x=>!x.used);if(!choices.length)break;
     if(choices.length===1)e=choices[0];else{const d=[e.b[0]-e.a[0],e.b[1]-e.a[1]];choices.sort((u,v)=>{const turn=x=>Math.atan2(cross(d,[x.b[0]-x.a[0],x.b[1]-x.a[1]]),d[0]*(x.b[0]-x.a[0])+d[1]*(x.b[1]-x.a[1]));return turn(v)-turn(u)});e=choices[0]}
    }
-   if(raw.length<2||lineLength(raw)<.001)return null;
+   if(raw.length<2||lineLength(raw)<.006)return null;
    const boundary=raw.map(p=>p.slice());
    // Remove sub-meter/very small zigzags from the simulation curve; retain exact boundary for rendering.
    function simplify(list,eps){if(list.length<=2)return list;let best=0,idx=-1;for(let i=1;i<list.length-1;i++){const d=projection(list[i],list[0],list[list.length-1]).d;if(d>best){best=d;idx=i}}if(best<=eps||idx<0)return[list[0],list[list.length-1]];return simplify(list.slice(0,idx+1),eps).slice(0,-1).concat(simplify(list.slice(idx),eps))}
@@ -7949,11 +7949,11 @@ return (function wrapper(L){
  }
  function rebuild(w,oldLines,box){
   if(!box)return oldLines;
-  const A=region(w.a,box),B=region(w.b,box);
+  const A=region(w.a,box),B0=region(w.b,box),domain=union(A,B0),B=subtract(domain,A);
   const lines=contactLines(A,B);
   // Preserve exact order vertices along an unchanged boundary. Remap only if topology/geometry changed.
   function sameBoundary(old,newer){if(old.length!==newer.length)return false;const all= new Set(newer.flatMap(l=>l.p.map(p=>key(p))));const allOld=new Set(old.flatMap(l=>l.p.map(p=>key(p))));return all.size===allOld.size&&[...all].every(k=>allOld.has(k))}
-  if(sameBoundary(oldLines,lines)){for(const l of oldLines){l.closed=l.p.length>3&&dist(l.p[0],l.p[l.p.length-1])<1e-6;l.pocket=l.closed?(areaRing(l.p)>0?'a':'b'):null}return oldLines}
+  if(sameBoundary(oldLines,lines)){for(const l of oldLines){const match=lines.find(n=>key(n.p[0])===key(l.p[0]));if(match)l.boundary=match.boundary;l.closed=l.p.length>3&&dist(l.p[0],l.p[l.p.length-1])<1e-6;l.pocket=l.closed?(areaRing(l.p)>0?'a':'b'):null}return oldLines}
   remapOrders(w,oldLines,lines);
   return lines
  }
@@ -7991,7 +7991,7 @@ return (function wrapper(L){
    const order=active.find(o=>i>=o.first&&i<=o.last);
    let side,goal,step;
    if(order){side=order.side;if(!w.auto[side]||country(side)?.mode==='정지')continue;goal=order.targets[i-order.first];const d=dist(p,goal);if(order.status==='reached'||d<1e-6)continue;step=Math.min(d,.040);if(hash(w.id+l.id+i+day())>.82)continue;goal=lerp(p,goal,step/d)}
-   else{const a=w.auto[w.a]&&country(w.a)?.mode!=='정지',b=w.auto[w.b]&&country(w.b)?.mode!=='정지';if(!a&&!b)continue;const pa=w.power[w.a]||100,pb=w.power[w.b]||100,h=hash(w.id+l.id+Math.floor(i/4)+day()),chance=clamp(pa/(pa+pb),.12,.88);side=h<chance?w.a:w.b;if(side===w.a&&!a||side===w.b&&!b)continue;step=.006+.012*hash(l.id+i+day());const sign=side===w.a?-1:1;goal=[p[0]+v[0]*step*sign,p[1]+v[1]*step*sign]}
+   else{const a=w.auto[w.a]&&country(w.a)?.mode!=='정지',b=w.auto[w.b]&&country(w.b)?.mode!=='정지';if(!a&&!b)continue;const pa=w.power[w.a]||100,pb=w.power[w.b]||100,h=hash(w.id+l.id+day()),chance=clamp(pa/(pa+pb),.12,.88);side=h<chance?w.a:w.b;if(side===w.a&&!a||side===w.b&&!b)continue;step=.007+.005*(.5+.5*Math.sin(i*.22+day()*.17));const sign=side===w.a?-1:1;goal=[p[0]+v[0]*step*sign,p[1]+v[1]*step*sign]}
    if(valid(p,goal,w,side)){next[i]=goal;moved[i]=side===w.a?1:-1}
   }
   if(closed){next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}
@@ -7999,7 +7999,7 @@ return (function wrapper(L){
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
   if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
   const groups={[w.a]:[],[w.b]:[]};
-  for(let i=1;i<old.length;i++){let sa=moved[i-1],sb=moved[i];if(!sa&&!sb)continue;let a=old[i-1],b=old[i],c=next[i-1],d=next[i];if(sa&&sb&&sa!==sb){const x=lerp(a,b,.5),y=lerp(c,d,.5);let q=quad(a,x,c,y),r=quad(x,b,y,d);if(q)groups[sa===1?w.a:w.b].push(q);if(r)groups[sb===1?w.a:w.b].push(r)}else{let q=quad(a,b,c,d);if(q)groups[(sa||sb)===1?w.a:w.b].push(q)}}
+  for(let i=1;i<old.length;i++){let sa=moved[i-1],sb=moved[i];if(!sa&&!sb)continue;let a=old[i-1],b=old[i],c=next[i-1],d=next[i];if(sa&&sb&&sa!==sb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1));let q=quad(a,x,c,x),r=quad(x,b,x,d);if(q)groups[sa===1?w.a:w.b].push(q);if(r)groups[sb===1?w.a:w.b].push(r)}else{let q=quad(a,b,c,d);if(q)groups[(sa||sb)===1?w.a:w.b].push(q)}}
   const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,def=region(enemy,[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001]);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
   if(!patches.length)return 0;
