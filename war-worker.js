@@ -7712,10 +7712,10 @@ const vectorClip=(()=>{const module={exports:{}};const exports=module.exports;
 
 return (function wrapper(L){
  const SCALE=1e7;
- function paths(multi){const out=[];for(const poly of multi||[])for(let i=0;i<poly.length;i++){const r=poly[i],p=[];for(const v of r){const q={X:Math.round(v[0]*SCALE),Y:Math.round(v[1]*SCALE)};if(!p.length||q.X!==p[p.length-1].X||q.Y!==p[p.length-1].Y)p.push(q)}if(p.length>1&&p[0].X===p[p.length-1].X&&p[0].Y===p[p.length-1].Y)p.pop();if(p.length<3)continue;if(L.Clipper.Orientation(p)!==(i===0))p.reverse();out.push(p)}return out}
- function execute(op,a,b){const p=paths(a),q=paths(b);if(!p.length)return op===L.ClipType.ctUnion?(b||[]):[];if(!q.length&&op===L.ClipType.ctIntersection)return[];
+ function paths(multi,ox,oy){const out=[];for(const poly of multi||[])for(let i=0;i<poly.length;i++){const r=poly[i],p=[];for(const v of r){const q={X:Math.round(v[0]*SCALE)-ox,Y:Math.round(v[1]*SCALE)-oy};if(!p.length||q.X!==p[p.length-1].X||q.Y!==p[p.length-1].Y)p.push(q)}if(p.length>1&&p[0].X===p[p.length-1].X&&p[0].Y===p[p.length-1].Y)p.pop();if(p.length<3)continue;if(L.Clipper.Orientation(p)!==(i===0))p.reverse();out.push(p)}return out}
+ function execute(op,a,b){let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;for(const multi of [a,b])for(const poly of multi||[])for(const v of poly[0]||[]){minX=Math.min(minX,v[0]);maxX=Math.max(maxX,v[0]);minY=Math.min(minY,v[1]);maxY=Math.max(maxY,v[1])}const ox=Number.isFinite(minX)?Math.round((minX+maxX)*SCALE/2):0,oy=Number.isFinite(minY)?Math.round((minY+maxY)*SCALE/2):0;const p=paths(a,ox,oy),q=paths(b,ox,oy);if(!p.length)return op===L.ClipType.ctUnion?(b||[]):[];if(!q.length&&op===L.ClipType.ctIntersection)return[];
  const c=new L.Clipper();c.StrictlySimple=true;c.PreserveCollinear=false;c.AddPaths(p,L.PolyType.ptSubject,true);if(q.length)c.AddPaths(q,L.PolyType.ptClip,true);const tree=new L.PolyTree();if(!c.Execute(op,tree,L.PolyFillType.pftNonZero,L.PolyFillType.pftNonZero))return[];
- const out=[];const ring=n=>{const r=n.Contour().map(p=>[p.X/SCALE,p.Y/SCALE]);if(r.length)r.push(r[0].slice());return r};
+ const out=[];const ring=n=>{const r=n.Contour().map(p=>[(p.X+ox)/SCALE,(p.Y+oy)/SCALE]);if(r.length)r.push(r[0].slice());return r};
  function walk(node){for(const child of node.m_Childs){const r=ring(child);if(!child.IsHoleNode()&&r.length>=4){out.push([r,...child.m_Childs.filter(n=>n.IsHoleNode()).map(ring).filter(r=>r.length>=4)])}walk(child)}}walk(tree);return out;
  }
  return{union:(...args)=>execute(L.ClipType.ctUnion,args.flat(),[]),difference:(a,b)=>execute(L.ClipType.ctDifference,a,b),intersection:(a,b)=>execute(L.ClipType.ctIntersection,a,b)}
