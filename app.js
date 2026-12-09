@@ -243,6 +243,7 @@ return module.exports;})();
  function bounds(r){let b=boxCache.get(r);if(b)return b;b=[Infinity,Infinity,-Infinity,-Infinity];for(const p of r){b[0]=Math.min(b[0],p[0]);b[1]=Math.min(b[1],p[1]);b[2]=Math.max(b[2],p[0]);b[3]=Math.max(b[3],p[1])}boxCache.set(r,b);return b}
  const overlap=(a,b)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
  const rect=b=>[[[[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]],[b[0],b[1]]]]];
+ function cleanPolys(polys){return polys.map(poly=>poly.map(r=>{const out=[];for(const p of r){const q=p.map(v=>Math.round(v*1e7)/1e7);if(!out.length||dist(q,out[out.length-1])>1e-9)out.push(q)}if(out.length&&dist(out[0],out[out.length-1])>1e-9)out.push(out[0]);return out.length>=4?out:null}).filter(Boolean)).filter(poly=>poly.length)}
  const union=(a,b)=>!a.length?b:!b.length?a:clip.union(a,b);
  const subtract=(a,b)=>!a.length||!b.length?a:clip.difference(a,b);
  function localPolys(polys,box,mask){let p=polys.filter(r=>r[0]?.length&&overlap(bounds(r[0]),box));return p.length?clip.intersection(p,mask):[]}
@@ -301,7 +302,7 @@ return module.exports;})();
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
   const groups={[w.a]:[],[w.b]:[]};
   for(let i=1;i<old.length;i++){let sa=moved[i-1],sb=moved[i];if(!sa&&!sb)continue;let a=old[i-1],b=old[i],c=next[i-1],d=next[i];if(sa&&sb&&sa!==sb){const x=lerp(a,b,.5),y=lerp(c,d,.5);let q=quad(a,x,c,y),r=quad(x,b,y,d);if(q)groups[sa===1?w.a:w.b].push(q);if(r)groups[sb===1?w.a:w.b].push(r)}else{let q=quad(a,b,c,d);if(q)groups[(sa||sb)===1?w.a:w.b].push(q)}}
-  const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,def=region(enemy,[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001]);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true})}}
+  const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const cleaned=qs.map(cleanPolys).filter(p=>p.length);if(!cleaned.length)continue;const swept=cleanPolys(clip.union(...cleaned));if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,def=region(enemy,[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001]);if(!def.length)continue;const result=cleanPolys(clip.intersection(swept,def));if(result.length)patches.push({owner:side,polys:result,warVector:true})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
   if(!patches.length)return 0;
   // Commit vector area and matching line atomically.
@@ -310,7 +311,7 @@ return module.exports;})();
   for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
   return moved.filter(Boolean).length
  }
- function warTurn(){state();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);w.stats={front:lines.length,changes:0};for(const l of lines)w.stats.changes+=advance(w,l);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 전선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}}
+ function warTurn(){state();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};for(const l of lines)w.stats.changes+=advance(w,l);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 전선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}}
  tick=function(){const f=refresh;refresh=()=>{};try{legacyTick();warTurn()}finally{refresh=f}refresh()};$('step').onclick=tick;
  function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;setTool('waroffense')}
  setTool=function(t){legacySet(t);pending=null;if(t==='waroffense'){$('hint').textContent='1. 현재 전선의 시작과 끝 지점을 터치하세요.';$('finish').disabled=true}};
