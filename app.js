@@ -7893,7 +7893,7 @@ return (function wrapper(L){
   const binSize=.25,bins=new Map(),edges=[],edgeKeys=new Set(),tol=2e-6;
   function cells(a,b,fn){for(let x=Math.floor((Math.min(a[0],b[0])-tol)/binSize);x<=Math.floor((Math.max(a[0],b[0])+tol)/binSize);x++)for(let y=Math.floor((Math.min(a[1],b[1])-tol)/binSize);y<=Math.floor((Math.max(a[1],b[1])+tol)/binSize);y++)fn(x+','+y)}
   for(const poly of B)for(const ring of poly)for(let i=1;i<ring.length;i++){const a=ring[i-1],b=ring[i];if(dist(a,b)<tol)continue;const e={a,b};cells(a,b,k=>{if(!bins.has(k))bins.set(k,[]);bins.get(k).push(e)})}
-  const nodeKey=p=>p.map(x=>Math.round(x*1e5)).join(':');
+  const junctions=new Map(),snap=1e-5;let nextNode=0;function nodeKey(p){const x=Math.floor(p[0]/snap),y=Math.floor(p[1]/snap);for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)for(const n of junctions.get(i+':'+j)||[])if(dist(p,n.p)<=snap)return n.id;const k=x+':'+y,n={id:String(nextNode++),p};if(!junctions.has(k))junctions.set(k,[]);junctions.get(k).push(n);return n.id}
   const add=(a,b)=>{const ka=nodeKey(a),kb=nodeKey(b);if(ka===kb)return;const k=ka+'>'+kb;if(edgeKeys.has(k))return;edgeKeys.add(k);edges.push({a,b,ka,kb,used:false})};
   for(const poly of A)for(let ri=0;ri<poly.length;ri++){
    const ring=poly[ri],forward=(areaRing(ring)>0)===(ri===0);
@@ -7968,7 +7968,7 @@ return (function wrapper(L){
  }
  function reconcile(w,previous,box){
   const prior=w.topology||{open:0,pockets:0,total:0};
-  try{w.lines=rebuild(w,previous,box)}catch(e){w.geometryError=String(e.message||e);return}
+  try{w.lines=rebuild(w,previous,box);const micros=w.lines.filter(l=>l.closed&&Math.abs(areaRing(l.boundary||l.p))<.00012);if(micros.length){const patches=[];for(const l of micros){const trapped=l.pocket==='a'?w.a:w.b,owner=trapped===w.a?w.b:w.a,r=l.boundary||l.p,b=bounds(r),p=clip.intersection([[r]],region(trapped,[b[0]-.0001,b[1]-.0001,b[2]+.0001,b[3]+.0001]));if(p.length)patches.push({owner,polys:p,warVector:true,warId:w.id})}if(patches.length){S.occ.push(...patches);w.lines=rebuild(w,w.lines,box)}}}catch(e){w.geometryError=String(e.message||e);return}
   w.topologyVersion=2;const pockets=w.lines.filter(l=>l.closed),open=w.lines.length-pockets.length;
   w.topology={open,pockets:pockets.length,total:w.lines.length,a:pockets.filter(l=>l.pocket==='a').length,b:pockets.filter(l=>l.pocket==='b').length};
   if(w.topology.pockets>prior.pockets)log('포위망 형성',name(w.a)+' / '+name(w.b)+' · 고립 전선 '+w.topology.pockets+'개','전쟁');
