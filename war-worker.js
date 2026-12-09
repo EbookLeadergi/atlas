@@ -7902,7 +7902,20 @@ const clip=vectorClip;
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
   if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
   const groups={[w.a]:[],[w.b]:[]};
-  for(let i=1;i<old.length;i++){let sa=moved[i-1],sb=moved[i];if(!sa&&!sb)continue;let a=old[i-1],b=old[i],c=next[i-1],d=next[i];if(sa&&sb&&sa!==sb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1));let q=quad(a,x,c,x),r=quad(x,b,x,d);if(q)groups[sa===1?w.a:w.b].push(q);if(r)groups[sb===1?w.a:w.b].push(r)}else{let q=quad(a,b,c,d);if(q)groups[(sa||sb)===1?w.a:w.b].push(q)}}
+  // Sweep from the true contact boundary, not its simplified control curve.
+  // This prevents thin artificial slivers being stranded between old territory and the new line.
+  const exact=l.boundary?.length>=2?l.boundary:old;
+  const cum=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
+  const ot=cum(old),et=exact===old?ot:cum(exact);
+  let ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
+  let oi=0,ei=0,previous=null;
+  for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
+   const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
+   const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
+   const delta=lerp(d0,d1,f),q=[p[0]+delta[0],p[1]+delta[1]],sa=moved[oi],sb=moved[oi+1],side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
+   if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);if(v)groups[mb===1?w.a:w.b].push(v)}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u)}}}
+   previous={p,q,side};
+  }
   const movement=moved.filter(Boolean).length;
   if(!movement)return 0;
   if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement});return movement}
