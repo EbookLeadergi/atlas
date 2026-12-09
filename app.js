@@ -7843,7 +7843,7 @@ return (function wrapper(L){
  const SCALE=1e5; // 0.00001 degree vector arithmetic; full source map remains unchanged.
  function paths(multi,ox,oy){const out=[];for(const poly of multi||[])for(let i=0;i<poly.length;i++){const r=poly[i],p=[];for(const v of r){const q={X:Math.round(v[0]*SCALE)-ox,Y:Math.round(v[1]*SCALE)-oy};if(!p.length||q.X!==p[p.length-1].X||q.Y!==p[p.length-1].Y)p.push(q)}if(p.length>1&&p[0].X===p[p.length-1].X&&p[0].Y===p[p.length-1].Y)p.pop();if(p.length<3)continue;if(L.Clipper.Orientation(p)!==(i===0))p.reverse();out.push(p)}return out}
  function execute(op,a,b){let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;for(const multi of [a,b])for(const poly of multi||[])for(const v of poly[0]||[]){minX=Math.min(minX,v[0]);maxX=Math.max(maxX,v[0]);minY=Math.min(minY,v[1]);maxY=Math.max(maxY,v[1])}const ox=Number.isFinite(minX)?Math.round((minX+maxX)*SCALE/2):0,oy=Number.isFinite(minY)?Math.round((minY+maxY)*SCALE/2):0;const p=paths(a,ox,oy),q=paths(b,ox,oy);if(!p.length)return op===L.ClipType.ctUnion?(b||[]):[];if(!q.length&&op===L.ClipType.ctIntersection)return[];
- const c=new L.Clipper();c.StrictlySimple=true;c.PreserveCollinear=false;c.AddPaths(p,L.PolyType.ptSubject,true);if(q.length)c.AddPaths(q,L.PolyType.ptClip,true);const tree=new L.PolyTree();if(!c.Execute(op,tree,L.PolyFillType.pftNonZero,L.PolyFillType.pftNonZero))return[];
+ const c=new L.Clipper();c.StrictlySimple=false;c.PreserveCollinear=false;c.AddPaths(p,L.PolyType.ptSubject,true);if(q.length)c.AddPaths(q,L.PolyType.ptClip,true);const tree=new L.PolyTree();if(!c.Execute(op,tree,L.PolyFillType.pftNonZero,L.PolyFillType.pftNonZero))return[];
  const out=[];const ring=n=>{const r=n.Contour().map(p=>[(p.X+ox)/SCALE,(p.Y+oy)/SCALE]);if(r.length)r.push(r[0].slice());return r};
  function walk(node){for(const child of node.m_Childs){const r=ring(child);if(!child.IsHoleNode()&&r.length>=4){out.push([r,...child.m_Childs.filter(n=>n.IsHoleNode()).map(ring).filter(r=>r.length>=4)])}walk(child)}}walk(tree);return out;
  }
@@ -7935,7 +7935,7 @@ return (function wrapper(L){
    while(e&&!e.used){e.used=true;raw.push(e.b);if(e.kb===start.ka){raw[raw.length-1]=raw[0].slice();closed=true;break}const choices=(out.get(e.kb)||[]).filter(x=>!x.used);if(!choices.length)break;
     if(choices.length===1)e=choices[0];else{const d=[e.b[0]-e.a[0],e.b[1]-e.a[1]];choices.sort((u,v)=>{const turn=x=>Math.atan2(cross(d,[x.b[0]-x.a[0],x.b[1]-x.a[1]]),d[0]*(x.b[0]-x.a[0])+d[1]*(x.b[1]-x.a[1]));return turn(v)-turn(u)});e=choices[0]}
    }
-   if(raw.length<2||(!closed&&lineLength(raw)<.006))return null;
+   if(raw.length<2||(!closed&&lineLength(raw)<.006)||closed&&Math.abs(areaRing(raw))<1e-7)return null;
    const boundary=raw.map(p=>p.slice());
    // Remove sub-meter/very small zigzags from the simulation curve; retain exact boundary for rendering.
    function simplify(list,eps){if(list.length<=2)return list;let best=0,idx=-1;for(let i=1;i<list.length-1;i++){const d=projection(list[i],list[0],list[list.length-1]).d;if(d>best){best=d;idx=i}}if(best<=eps||idx<0)return[list[0],list[list.length-1]];return simplify(list.slice(0,idx+1),eps).slice(0,-1).concat(simplify(list.slice(idx),eps))}
@@ -7978,7 +7978,7 @@ return (function wrapper(L){
  function compactWar(w){
   // Coalesce consecutive vector edits from this war, preserving edit chronology.
   let i=S.occ.length;while(i>0&&S.occ[i-1].warId===w.id)i--;
-  if(S.occ.length-i<6)return;
+  if(S.occ.length-i<48)return;
   const groups=new Map();try{
    for(const o of S.occ.slice(i)){for(const [owner,p] of groups)if(owner!==o.owner)groups.set(owner,subtract(p,o.polys));groups.set(o.owner,union(groups.get(o.owner)||[],o.polys))}
    S.occ=S.occ.slice(0,i).concat([...groups].filter(([_,p])=>p.length).map(([owner,polys])=>({owner,polys,warVector:true,warId:w.id})))
@@ -8034,6 +8034,15 @@ return (function wrapper(L){
  function valid(p,q,w,side){const enemy=side===w.a?w.b:w.a;for(const t of [.1,.25,.5,.75,1]){const c=rawControl(lerp(p,q,t));if(c!==enemy&&c!==side)return false}return true}
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){const local=forces?.get(l.id)||{[w.a]:forcesTotal(w,w.a),[w.b]:forcesTotal(w,w.b)};
   const old=l.p,next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6,active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled');const autoA=w.auto[w.a]&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&country(w.b)?.mode!=='정지',pa=forcePower(w,w.a,local[w.a]),pb=forcePower(w,w.b,local[w.b]),today=day(),chance=pa+pb?clamp(pa/(pa+pb),.12,.88):.5,autoSide=hash(w.id+l.id+today)<chance?w.a:w.b,canAuto=autoSide===w.a?autoA&&pa>0:autoB&&pb>0;if(!active.length&&!canAuto)return 0;
+  // Nested radial sweep for star-shaped closed pockets. No crossed normal strips.
+  if(batch&&closed&&!active.length&&canAuto&&local[autoSide].inf+local[autoSide].armor>0){
+   const ring=l.boundary?.length>=4?l.boundary:old,unique=ring.slice(0,-1);
+   const center=unique.reduce((v,p)=>[v[0]+p[0]/unique.length,v[1]+p[1]/unique.length],[0,0]);let pos=false,neg=false,radius=0;
+   for(let i=0;i<unique.length;i++){const a=unique[i],b=unique[(i+1)%unique.length],v=(b[0]-a[0])*(center[1]-a[1])-(b[1]-a[1])*(center[0]-a[0]);if(v>1e-9)pos=true;else if(v<-1e-9)neg=true;radius=Math.max(radius,dist(a,center))}
+   if(unique.length>=3&&!(pos&&neg)&&radius>1e-8){const inside=areaRing(ring)>0?w.a:w.b,expands=autoSide===inside,step=.009*(1+.35*local[autoSide].armor/Math.max(1,local[autoSide].inf+local[autoSide].armor)),scale=expands?1+step/Math.max(radius,.0001):Math.max(0,1-step/Math.max(radius,.0001)),transform=p=>[center[0]+(p[0]-center[0])*scale,center[1]+(p[1]-center[1])*scale];
+    const target=ring.map(transform);if(ring.every((p,i)=>valid(p,target[i],w,autoSide))){const outer=expands?target:ring,inner=expands?ring:target,poly=scale>1e-5?[outer,inner]:[outer];batch.groups[autoSide].push([poly]);batch.moves.push({l,next:old.map(transform),active,movement:old.length,animFrom:ring,animTo:target});return old.length}
+   }
+  }
   for(let i=0;i<old.length;i++){
    const p=old[i],span=Math.min(4,Math.max(1,Math.floor((old.length-1)/5))),left=closed?(i-span+old.length-1)%(old.length-1):Math.max(0,i-span),right=closed?(i+span)%(old.length-1):Math.min(old.length-1,i+span),v=normal(old[left],old[right]);if(closed&&i===old.length-1)continue;
    const order=active.find(o=>i>=o.first&&i<=o.last);
@@ -8057,7 +8066,7 @@ return (function wrapper(L){
   for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
    const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
    const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
-   const delta=lerp(d0,d1,f),q=[p[0]+delta[0],p[1]+delta[1]],sa=moved[oi],sb=moved[oi+1],side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
+   const delta=lerp(d0,d1,f),sa=moved[oi],sb=moved[oi+1],smooth=sa&&sb&&sa===sb?1:0,q=smooth?lerp(next[oi],next[oi+1],f):[p[0]+delta[0],p[1]+delta[1]],side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
    if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);if(v)groups[mb===1?w.a:w.b].push(v)}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u)}}}
    previous={p,q,side};
   }
@@ -8080,13 +8089,13 @@ return (function wrapper(L){
     const swept=clip.union(...qs);if(!swept.length)continue;const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);if(area.length)patches.push({owner:side,polys:area,warVector:true,warId:w.id})}
    if(!patches.length)return 0;
    if(working){const oldA=working[w.a],oldB=working[w.b],pa=patches.find(p=>p.owner===w.a)?.polys||[],pb=patches.find(p=>p.owner===w.b)?.polys||[];
-    const a=union(subtract(oldA,pb),pa),b=union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
+    const a=union(subtract(oldA,pb),pa),b=working.domain?subtract(working.domain,a):union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
    S.occ.push(...patches);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
    for(const m of batch.moves){m.l.p=m.next;m.l.boundary=null;for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.l.p[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
    return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
- const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);working={[w.a]:a,[w.b]:subtract(union(a,b),a)};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
+ const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
 const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
  tick=function(){const f=refresh;refresh=()=>{};try{legacyTick();warTurn()}finally{refresh=f}updateClock();const panel=$('right');if(W>720||panel.classList.contains?.('open')||!speed)renderInfo();draw()};$('step').onclick=tick;
  function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;speed=0;updateClock();setTool('waroffense')}
@@ -8186,7 +8195,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=5.2');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=5.4');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(window.atlasAnimation?.active())window.atlasAnimation.finish(false);if(job.automatic)clockCommit(clockNow);
 queuedResult=null;inFlight=null;busy(false);const old=window.atlasAnimation?.prepare();const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>35)history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);workerEpoch=epoch;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const duration=job.automatic&&atlasClock.rate?1000/atlasClock.rate:360;window.atlasAnimation?window.atlasAnimation.begin(old,m,duration):draw()
