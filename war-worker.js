@@ -7908,6 +7908,7 @@ const clip=vectorClip;
    if(!p){releaseGameCompany(g);g.active=0;g.eliminated=true;g.unplaced=true;g.demobilized=true;g.status='주둔 가능 영토 없음 · 편제 해산';continue}
    releaseGameCompany(g);g.p=p;g.unplaced=false;g.isolated=false;g.isolationDays=0;g.pocketLine=null;g.supplyConnected=undefined;g.status='휴전 후 국내 복귀';
   }
+  if(ended||force)for(const id of [ended?.a,ended?.b].filter(Boolean)){if(S.standingStock?.[id]&&!home(id,[0,0]))S.standingStock[id]=emptyForce()}
   // Older scenario division markers obey the same peace rule.
   S.units=(S.units||[]).filter(u=>{if(own(u.owner,u.p)||combatAt(u.owner,u.p))return true;const p=home(u.owner,u.p);if(!p)return false;u.p=p;u.front=null;return true});
  }
@@ -7921,6 +7922,15 @@ const clip=vectorClip;
  function releaseGameCompany(g){
   g.autoWar=null;g.war=null;g.line=null;g.autoFollow=false;g.reserveHold=true;g.order=null;
   g.standing=true;if(!g.eliminated&&!g.surrendered)g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;delete g.routeAttempt;
+ }
+ // Off-map fictional standing roster is conserved separately from rendered markers.
+ function takeStoredCompany(side,k,w){
+  const stock=S.standingStock?.[side];if(!(stock?.[k]>0))return null;
+  const places=S.standingPlaces?.[side]||[],n=stock[k];
+  let home=places.length?places[n%places.length]:null;
+  if(!home||legal(home)!==side||rawControl(home)!==side)home=places.find(p=>legal(p)===side&&rawControl(p)===side);
+  if(!home)return null;
+  stock[k]--;return takeGameCompany({id:'c'+uid(),owner:side,type:k,count:1,p:home.slice(),home:home.slice(),standing:true,independent:true,active:personnelSize[k]},w)
  }
  function takeGameCompany(g,w){
   g.autoWar=w.id;g.war=w.id;g.autoFollow=true;g.reserveHold=false;g.unplaced=false;
@@ -8003,7 +8013,7 @@ const clip=vectorClip;
    const row=existing.get(side+'/'+k)||[];
    for(let i=count;i<row.length;i++){if(row[i].eliminated)removed.add(row[i].id);else releaseGameCompany(row[i])}
    for(let i=0;i<count;i++){
-    let g=row[i];if(!g){const available=pools.get(side+'/'+k);while(available?.length){const candidate=available.pop();if(!candidate.autoWar){g=takeGameCompany(candidate,w);break}}if(!g&&w.rosterLimited)continue}if(g&&(g.autoFollow===false||g.order||g.eliminated||g.active===0&&g.isolated))continue;
+    let g=row[i];if(!g){const available=pools.get(side+'/'+k);while(available?.length){const candidate=available.pop();if(!candidate.autoWar){g=takeGameCompany(candidate,w);break}}if(!g&&w.rosterLimited){g=takeStoredCompany(side,k,w);if(g)created.push(g);else continue}}if(g&&(g.autoFollow===false||g.order||g.eliminated||g.active===0&&g.isolated))continue;
     const u=(i+.5)/Math.max(1,count),phase=sign===1?0:Math.PI,spread=u+.075*(Math.sin(u*Math.PI*4+phase)-Math.sin(phase))/(Math.PI*2),d=clamp(spread,0,1)*total;
     let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
     let l=deployment[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1),p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
@@ -8434,4 +8444,4 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  }
 
 let epoch=-1,turnMotion=[];
-self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];legacyTick();warTurn();let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
+self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];legacyTick();warTurn();let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
