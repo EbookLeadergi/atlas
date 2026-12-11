@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id), C=$('map'), G=window.GEO, img=new Image();let ctx=C.getContext('2d');const occCanvas=document.createElement('canvas');img.onload=()=>draw();const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=x=>Math.round(x).toLocaleString('ko-KR'),uid=()=>Math.random().toString(36).slice(2,10),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),copy=x=>JSON.parse(JSON.stringify(x)),dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),palette=['#829ea7','#b5a080','#929d79','#ae8d8c','#9b91b4','#b5ac86','#8d9f9a','#bd9276'];
-let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'게임 도로망 (도시 밀도 · 확대 상세)',rail:'게임 철도망',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
+let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'고정 도로 지도 (가상)',rail:'게임 철도망',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
 const riverBoxes=G.rivers.map(r=>r.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]));
 const cityData=[['서울',126.978,37.566],['평양',125.75,39.03],['부산',129.075,35.18],['인천',126.705,37.456],['대전',127.385,36.35],['함흥',127.54,39.92],['신의주',124.4,40.1],['청진',129.78,41.8],['베이징',116.4,39.9],['상하이',121.47,31.23],['선양',123.43,41.8],['하얼빈',126.64,45.76],['블라디보스토크',131.89,43.12],['창춘',125.32,43.82],['난징',118.8,32.06],['도쿄',139.69,35.68],['타이베이',121.56,25.03],['우한',114.3,30.6],['충칭',106.55,29.56],['베를린',13.4,52.52],['파리',2.35,48.86],['런던',-.12,51.5],['바르샤바',21.01,52.23],['프라하',14.42,50.08],['빈',16.37,48.2],['로마',12.5,41.9],['모스크바',37.62,55.75],['키이우',30.52,50.45],['민스크',27.56,53.9],['빌뉴스',25.28,54.69],['리가',24.1,56.95],['탈린',24.75,59.44],['그단스크',18.65,54.35],['칼리닌그라드',20.51,54.71],['브로츠와프',17.04,51.11],['크라쿠프',19.94,50.06],['부다페스트',19.04,47.5],['마르세유',5.37,43.3],['리옹',4.84,45.76],['보르도',-.58,44.84],['비시',3.42,46.13],['마드리드',-3.7,40.42],['리스본',-9.14,38.72],['이스탄불',28.97,41],['헬싱키',24.94,60.17],['스톡홀름',18.07,59.33],['오슬로',10.75,59.91],['코펜하겐',12.57,55.68],['암스테르담',4.9,52.37],['브뤼셀',4.35,50.85],['뮌헨',11.58,48.14],['함부르크',9.99,53.55],['부쿠레슈티',26.1,44.43],['소피아',23.32,42.7],['아테네',23.73,37.98],['벨그라드',20.46,44.82],['뉴델리',77.2,28.6],['카이로',31.24,30.04],['뉴욕',-74,40.71],['워싱턴',-77.03,38.9],['멕시코시티',-99.13,19.43],['상파울루',-46.63,-23.55],['시드니',151.21,-33.87]];
 const ko={Germany:'독일',France:'프랑스',Poland:'폴란드',Russia:'러시아',China:'중국','South Korea':'대한민국','North Korea':'북한',Japan:'일본',Lithuania:'리투아니아',Italy:'이탈리아','United Kingdom':'영국',Austria:'오스트리아',Czechia:'체코',Slovakia:'슬로바키아',Ukraine:'우크라이나',Belarus:'벨라루스',Belgium:'벨기에',Netherlands:'네덜란드',Spain:'스페인',Hungary:'헝가리',Romania:'루마니아'};
@@ -18,11 +18,11 @@ function commit(title,detail){log(title,detail);refresh()}
 function applyRegion(polys,owner,kind){snapshot();if(kind==='claim'&&country(owner)?.parent){S.occ.push({owner,polys:copy(polys)});commit('임시 통치 구역 지정',name(owner)+' 행정 통제 / 법적 국경 유지')}else if(kind==='claim'){S.claims.push({owner,polys:copy(polys)});S.occ.push({owner:null,polys:copy(polys)});commit('영토 변경',name(owner)+'에 영토 배정')}else{S.occ.push({owner:kind==='liberate'?null:owner,polys:copy(polys)});commit(kind==='liberate'?'해방·반환':'점령 변경',kind==='liberate'?'법적 영유국의 통제 복구':name(owner)+' 실효 지배 지역 변경')}}
 function riverNear(p){for(const l of G.rivers){if(Math.abs(l[0][0]-p[0])>5&&Math.abs(l[l.length-1][0]-p[0])>5)continue;for(let i=1;i<l.length;i++){let a=l[i-1],b=l[i],dx=b[0]-a[0],dy=b[1]-a[1],t=clamp(((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1),0,1);if(dist(p,[a[0]+dx*t,a[1]+dy*t])<.045)return true}}return false}
 function tick(){snapshot();S.time+=86400000;for(let f of S.fronts){if(!f.auto||f.progress>=1||f.state==='실패'||country(f.owner)?.mode==='정지')continue;if(f.hold){f.state='교착';continue}f.age++;let a=f.progress,step=.055+Math.random()*.035,mid=lerp(frontLine(f,a)[0],frontLine(f,a)[1],.5),next=[mid[0]+f.delta[0]*step,mid[1]+f.delta[1]*step];let terrain=f.terrain==='자동'?(riverNear(next)?'강':'평지'):f.terrain;let ratio=(f.count+.5)/(f.enemy+.5),chance=clamp(.48+(ratio-1)*.19, .16,.85);if(terrain==='강'||terrain==='산악')chance*=.55;let won=f.kind==='후퇴'||Math.random()<chance;let loss=f.kind==='후퇴'?0:Math.min(f.count*f.size-f.loss,Math.round(f.count*f.size*(.001+Math.random()*.002)));f.loss+=Math.max(0,loss);f.enemyLoss+=Math.round(f.enemy*f.size*.001);if(won){let b=clamp(a+step*(terrain==='산악'?.4:1),0,1);let poly=[strip(f,a,b)];let p=lerp(frontLine(f,b)[0],frontLine(f,b)[1],.5),orig=legal(p),lib=allied(orig,f.owner)&&orig!==f.owner;S.occ.push({owner:f.kind==='후퇴'?f.enemyOwner:(lib?null:f.owner),polys:poly});f.progress=b;f.state=b===1?'목표 도달':'진행';if(lib)log('동맹 영토 해방',name(orig)+'의 법적 영토 반환','해방');if(b===1)log(f.name+' 목표 도달',name(f.owner)+' 명령 종료','전투')}else{f.state='교착';if(terrain==='강'||terrain==='산악'){f.hold=true;log(f.name+' 지형 교착',terrain+' 게임 판정으로 자동 정지','전투')}else if(f.age>7&&ratio<.75&&Math.random()<.2){f.state='실패';log(f.name+' 실패','게임 판정으로 공세 종료','전투')}}let battle={id:uid(),date:date(),front:f.id,name:f.name+' · '+(won?'진행':'교착'),terrain,won,loss:Math.max(0,loss),p:mid};S.battles.unshift(battle);if(S.battles.length>300)S.battles.pop();if(!won||f.age%4===0)log(battle.name,terrain+' / 모의 손실 '+num(loss)+'명','전투');for(let u of S.units.filter(u=>u.front===f.id)){let j=S.units.filter(x=>x.front===f.id).indexOf(u),n=S.units.filter(x=>x.front===f.id).length;let l=frontLine(f);u.p=lerp(l[0],l[1],(j+.5)/n)}}refresh()}
-function atlasLowMemory(){return matchMedia('(pointer:coarse)').matches||W<950||(navigator.deviceMemory||8)<=4}function resize(){const r=C.getBoundingClientRect();if(r.width<1||r.height<1)return;W=r.width;H=r.height;const d=Math.min(devicePixelRatio||1,atlasLowMemory()?1.25:1.75,Math.sqrt(1450000/(W*H))),w=Math.max(1,Math.round(W*d)),h=Math.max(1,Math.round(H*d));if(C.width!==w||C.height!==h){C.width=w;C.height=h}ctx.setTransform(C.width/W,0,0,C.height/H,0,0);draw()}
+function atlasLowMemory(){return matchMedia('(pointer:coarse)').matches||W<950||(navigator.deviceMemory||8)<=4}function resize(){const r=C.getBoundingClientRect();if(r.width<1||r.height<1)return;W=r.width;H=r.height;const d=Math.min(devicePixelRatio||1,atlasLowMemory()?1.7:2.25,Math.sqrt(2100000/(W*H))),w=Math.max(1,Math.round(W*d)),h=Math.max(1,Math.round(H*d));if(C.width!==w||C.height!==h){C.width=w;C.height=h}ctx.setTransform(C.width/W,0,0,C.height/H,0,0);draw()}
 const project=p=>[(p[0]-view.lon)*view.z+W/2,(view.lat-p[1])*view.z+H/2],unproject=p=>[(p[0]-W/2)/view.z+view.lon,view.lat-(p[1]-H/2)/view.z];function pathRing(r){r.forEach((p,i)=>{let q=project(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});ctx.closePath()}function polyPath(polys){ctx.beginPath();for(let r of polys)for(let ring of r)pathRing(ring)}function linePath(r){ctx.beginPath();r.forEach((p,i)=>{let q=project(p);i?ctx.lineTo(...q):ctx.moveTo(...q)})}function strokeLine(r,c,w=1,d=[]){linePath(r);ctx.strokeStyle=c;ctx.lineWidth=w;ctx.setLineDash(d);ctx.stroke();ctx.setLineDash([])}function textAt(s,p,size=12,c='#eef0e7',outline=true){if(!layers.labels)return;let q=project(p);if(q[0]<0||q[0]>W||q[1]<0||q[1]>H)return;const w=String(s).length*size*.77+9,h=size+8,r=[q[0]-w/2,q[1]-h/2,q[0]+w/2,q[1]+h/2];if(labelRects.some(b=>r[0]<b[2]&&r[2]>b[0]&&r[1]<b[3]&&r[3]>b[1]))return;labelRects.push(r);ctx.font=`600 ${size}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';if(outline){ctx.lineWidth=3;ctx.strokeStyle='#343b37';ctx.strokeText(s,...q)}ctx.fillStyle=c;ctx.fillText(s,...q)}
 const atlasRenderBounds=new WeakMap();let atlasPaths=new WeakMap(),atlasPathLevel=null;
 function atlasWorldPath(polys){
- const level=Math.floor(Math.log2(Math.max(1,view.z))),tol=(atlasLowMemory()?.30:.15)/Math.pow(2,level);
+ const level=Math.floor(Math.log2(Math.max(1,view.z))),tol=(atlasLowMemory()?.12:.07)/Math.pow(2,level);
  if(atlasPathLevel!==level){atlasPathLevel=level;atlasPaths=new WeakMap()}
  let path=atlasPaths.get(polys);if(path)return path;path=new Path2D();
  for(const poly of polys)for(const ring of poly){
@@ -8747,82 +8747,22 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  // Fictional visual roads: independent of simulation and not actual infrastructure.
 
  // Irregular, entirely fictional decorative street networks. No real transport data.
- const roadDetailLevels=[
-  {size:6,zoom:7,width:.78,alpha:.68,rural:.19,urban:.85,radius:2.0,range:3.6},
-  {size:1.7,zoom:24,width:.65,alpha:.64,rural:.17,urban:.90,radius:1.15,range:1.05},
-  {size:.48,zoom:85,width:.53,alpha:.58,rural:.10,urban:.94,radius:.55,range:.30},
-  {size:.16,zoom:245,width:.44,alpha:.52,rural:.04,urban:.98,radius:.24,range:.10}
- ];
- const capitalLikeNames=new Set(['서울','평양','베이징','도쿄','타이베이','베를린','파리','런던','바르샤바','프라하','빈','로마','모스크바','키이우','민스크','빌뉴스','리가','탈린','부다페스트','마드리드','리스본','헬싱키','스톡홀름','오슬로','코펜하겐','암스테르담','브뤼셀','아테네','벨그라드','뉴델리','카이로','워싱턴','멕시코시티']);
- let detailRoadWorld=null,detailRoadCityStamp='',detailRoadView='',detailRoadPaths=[],detailRoadTiles=new Map(),detailRoadSeeds=new Map(),detailRoadCityList=[];
- function roadNoise(x,y,k=0){let v=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(k+1,1442695041);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967296}
- function roadDensity(p,cities,l){
-  let d=0;
-  for(const c of cities){
-   const dx=(p[0]-c.p[0])*Math.max(.42,Math.cos(c.p[1]*Math.PI/180)),dy=p[1]-c.p[1],radius=l.radius*(c.capital?1.6:1),r2=(dx*dx+dy*dy)/(radius*radius);
-   d=Math.max(d,Math.exp(-2.8*r2)*(c.capital?1:.75))
-  }return d
- }
- function roadTileSeeds(level,tx,ty){
-  const key=level+'/'+tx+'/'+ty;if(detailRoadSeeds.has(key))return detailRoadSeeds.get(key);
-  const l=roadDetailLevels[level],size=l.size,x=tx*size,y=ty*size,
-   cities=detailRoadCityList.filter(c=>c.p[0]>x-size-7&&c.p[0]<x+size+7&&c.p[1]>y-size-4&&c.p[1]<y+size+4);
-  const points=[],spacing=size*.065;
-  // A scattered set of settlement junctions rather than a jittered grid.
-  for(let i=0;i<72;i++){
-   const p=[x+roadNoise(tx,ty,100+level*1000+i*3)*size,y+roadNoise(tx,ty,101+level*1000+i*3)*size],density=roadDensity(p,cities,l);
-   const mountain=gameMountainZones.some(([cx,cy,rx,ry])=>((p[0]-cx)/rx)**2+((p[1]-cy)/ry)**2<1);
-   const chance=l.rural*(mountain?.45:1)+(l.urban-l.rural)*density;
-   if(roadNoise(tx,ty,102+level*1000+i*3)>chance||points.some(n=>dist(n.p,p)<spacing*(density>.35?.62:1)))continue;
-   points.push({p,id:key+'/'+i,density,seed:roadNoise(tx,ty,2000+i+level*100),city:false})
-  }
-  // One irregular center junction per known game city. Surrounding streets fan into it.
-  for(const c of cities)if(c.p[0]>=x&&c.p[0]<x+size&&c.p[1]>=y&&c.p[1]<y+size)points.push({p:c.p,id:'city/'+c.id,density:c.capital?1:.75,seed:.5,city:true});
-  detailRoadSeeds.set(key,points);const max=atlasLowMemory()?480:900;while(detailRoadSeeds.size>max)detailRoadSeeds.delete(detailRoadSeeds.keys().next().value);return points
- }
- function appendOrganicRoad(path,a,b,l){
-  const p=a.p,q=b.p,d=dist(p,q);if(d<1e-7)return;
-  const n=normal(p,q),bend=Math.min(d*.24,l.size*.075),sign=a.seed<b.seed?-1:1,offset=bend*sign*(.25+.65*Math.abs(a.seed-b.seed));
-  const m=lerp(p,q,.50),mid=[m[0]+n[0]*offset,m[1]+n[1]*offset];
-  const c1=lerp(p,mid,.42),c2=lerp(p,mid,.84),c3=lerp(mid,q,.25),c4=lerp(mid,q,.74);
-  // Two gently curved sections with varying curvature instead of repeated sine waves.
-  path.moveTo(p[0],p[1]);path.bezierCurveTo(c1[0]-n[0]*offset*.18,c1[1]-n[1]*offset*.18,c2[0],c2[1],mid[0],mid[1]);
-  path.bezierCurveTo(c3[0]+n[0]*offset*.16,c3[1]+n[1]*offset*.16,c4[0]-n[0]*offset*.12,c4[1]-n[1]*offset*.12,q[0],q[1])
- }
- function detailRoadTile(level,tx,ty){
-  const key=level+'/'+tx+'/'+ty;let path=detailRoadTiles.get(key);if(path){detailRoadTiles.delete(key);detailRoadTiles.set(key,path);return path}
-  const l=roadDetailLevels[level],own=roadTileSeeds(level,tx,ty),near=[],used=new Set();
-  for(let x=tx-1;x<=tx+1;x++)for(let y=ty-1;y<=ty+1;y++)near.push(...roadTileSeeds(level,x,y));
-  path=new Path2D();
-  for(const a of own){
-   const candidates=[];for(const b of near){if(b.id===a.id)continue;const d=dist(a.p,b.p);if(d>l.range||d<1e-7)continue;candidates.push({b,d,angle:Math.atan2(b.p[1]-a.p[1],b.p[0]-a.p[0])})}
-   candidates.sort((u,v)=>u.d-v.d);const angles=[],limit=a.city?7:a.density>.32?3:a.seed>.65?2:1;
-   for(const c of candidates){
-    if(angles.some(v=>Math.abs(Math.atan2(Math.sin(v-c.angle),Math.cos(v-c.angle)))<.85))continue;
-    const edge=[a.id,c.b.id].sort().join('|');if(!used.has(edge)){used.add(edge);appendOrganicRoad(path,a,c.b,l)}
-    angles.push(c.angle);if(angles.length>=limit)break
-   }
-  }
-  detailRoadTiles.set(key,path);const max=atlasLowMemory()?160:300;while(detailRoadTiles.size>max)detailRoadTiles.delete(detailRoadTiles.keys().next().value);return path
+
+ // Static artwork: the pre-baked road coordinates never change between saves or sessions.
+ const fixedRoadStyles=[{zoom:8,width:.90,alpha:.82,color:'#eddbad'},{zoom:26,width:.60,alpha:.72,color:'#e6d9bd'},{zoom:85,width:.45,alpha:.65,color:'#e9e1ce'}];
+ const fixedRoadPaths=new WeakMap();let fixedRoadView='',fixedRoadVisible=[];
+ function fixedRoadPath(record,tier){
+  let rows=fixedRoadPaths.get(record);if(!rows)fixedRoadPaths.set(record,rows=[]);if(rows[tier])return rows[tier];
+  const p=new Path2D();for(const road of record.tiers[tier]){if(road.length<2)continue;p.moveTo(...road[0]);for(let i=1;i<road.length-1;i++){const a=road[i],b=road[i+1];p.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2)}p.lineTo(...road[road.length-1])}return rows[tier]=p
  }
  function paintDetailRoads(){
-  if(!layers.road||view.z<7||typeof Path2D!=='function')return;
-  const cityStamp=(S.cities||[]).map(c=>c.name+':'+c.p.join(',')+':'+!!c.capital).join('|');
-  if(detailRoadWorld!==S||detailRoadCityStamp!==cityStamp){detailRoadWorld=S;detailRoadCityStamp=cityStamp;detailRoadTiles.clear();detailRoadSeeds.clear();detailRoadView='';detailRoadCityList=(S.cities||[]).map((c,i)=>({id:c.id||i,p:c.p,capital:!!c.capital||capitalLikeNames.has(c.name)}))}
+  if(!layers.road||view.z<8||typeof Path2D!=='function')return;
   const key=[view.lon,view.lat,view.z,W,H].join('/');
-  if(key!==detailRoadView){
-   detailRoadView=key;detailRoadPaths=[];
-   const left=Math.max(-180,view.lon-W/(2*view.z)),right=Math.min(180,view.lon+W/(2*view.z)),bottom=Math.max(-85,view.lat-H/(2*view.z)),top=Math.min(85,view.lat+H/(2*view.z));
-   for(let k=0;k<roadDetailLevels.length;k++){const l=roadDetailLevels[k];if(view.z<l.zoom)continue;
-    // Fade broad regional routes as street-level detail is revealed.
-    const size=l.size,path=new Path2D(),tiles=[];
-    for(let x=Math.floor(left/size);x<=Math.floor(right/size);x++)for(let y=Math.floor(bottom/size);y<=Math.floor(top/size);y++)tiles.push([x,y]);
-    const cap=atlasLowMemory()?100:180;if(tiles.length>cap){tiles.sort((a,b)=>Math.hypot((a[0]+.5)*size-view.lon,(a[1]+.5)*size-view.lat)-Math.hypot((b[0]+.5)*size-view.lon,(b[1]+.5)*size-view.lat));tiles.length=cap}
-    for(const [x,y] of tiles)path.addPath(detailRoadTile(k,x,y));detailRoadPaths.push({path,l})
-   }
-  }
+  if(key!==fixedRoadView){fixedRoadView=key;const left=view.lon-W/(2*view.z),right=view.lon+W/(2*view.z),bottom=view.lat-H/(2*view.z),top=view.lat+H/(2*view.z);
+   fixedRoadVisible=(window.ATLAS_FIXED_ROADS||[]).filter(r=>r.box[2]>=left&&r.box[0]<=right&&r.box[3]>=bottom&&r.box[1]<=top)}
+  if(!fixedRoadVisible.length)return;
   ctx.save();clipLand();atlasWorldTransform();ctx.lineJoin='round';ctx.lineCap='round';
-  for(let i=detailRoadPaths.length-1;i>=0;i--){const {path,l}=detailRoadPaths[i];ctx.globalAlpha=l.alpha;ctx.strokeStyle='#79786a';ctx.lineWidth=(l.width+.30)/view.z;ctx.stroke(path);ctx.strokeStyle=i===0?'#e8d9b5':'#e8e1cf';ctx.lineWidth=l.width/view.z;ctx.stroke(path)}ctx.restore()
+  for(let i=2;i>=0;i--){const st=fixedRoadStyles[i];if(view.z<st.zoom)continue;ctx.globalAlpha=st.alpha;for(const r of fixedRoadVisible){const p=fixedRoadPath(r,i);ctx.strokeStyle='#817e70';ctx.lineWidth=(st.width+.35)/view.z;ctx.stroke(p);ctx.strokeStyle=st.color;ctx.lineWidth=st.width/view.z;ctx.stroke(p)}}ctx.restore()
  }
 
  function paintGameRoads(){
