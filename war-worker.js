@@ -7958,13 +7958,34 @@ const clip=vectorClip;
   const fraction=mobilizationCurve[clamp(Math.floor(day),0,mobilizationCurve.length-1)];
   return Object.fromEntries(forceTypes.map(([k])=>[k,Math.floor((target[k]||0)*fraction)]))
  }
+ // The assembly route is part of the fictional sandbox state, not a second visual network.
+ function updateRoadAssembly(w){
+  const m=w.mobilization;
+  for(const g of S.companyGroups){
+   if(g.autoWar!==w.id||g.unplaced||g.eliminated)continue;
+   const goal=g.autoTarget||g.p;
+   if(!g.assemblyRoute){
+    const s=transportStatus(g.owner);let end=null,near=.22;
+    for(const n of s.hubs){const dd=dist(n.p,goal);if(dd<near&&s.adj.has(n.i)&&gameDomesticSegment(g.owner,n.p,goal)){end=n;near=dd}}
+    if(!end)continue;
+    const links=s.adj.get(end.i)||[];if(!links.length)continue;
+    let hash=0;for(const ch of g.id)hash=(Math.imul(hash,31)+ch.charCodeAt(0))>>>0;
+    const link=links[hash%links.length],edge=link.e,route=edge.b===end.i?edge.p.slice():edge.p.slice().reverse();
+    g.assemblyRoute=[...route,goal.slice()];g.assemblyStart=Math.max(0,m.day-1);
+   }
+   const route=g.assemblyRoute;
+   if(route.some((p,i)=>i&&!gameDomesticSegment(g.owner,route[i-1],p))){delete g.assemblyRoute;delete g.assemblyStart;continue}
+   const t=clamp((m.day-g.assemblyStart)/Math.max(1,m.duration-g.assemblyStart),0,1);
+   g.p=sample(route,t).slice();g.status=t>=1?'집결 완료':'가상 도로 집결 중';
+  }
+ }
  function mobilizationDay(w,lines){
   const m=w.mobilization;if(!m||m.phase!=='assembly')return false;
   if(!lines.length){w.stats={front:0,changes:0,losses:0};return true}
-  if(m.day>=m.duration){m.phase='combat';log('집결 완료',name(w.a)+' / '+name(w.b)+' · 전쟁 진행 시작','전쟁');return false}
+  if(m.day>=m.duration){for(const g of S.companyGroups)if(g.autoWar===w.id){delete g.assemblyRoute;delete g.assemblyStart}m.phase='combat';log('집결 완료',name(w.a)+' / '+name(w.b)+' · 전쟁 진행 시작','전쟁');return false}
   m.day++;
   for(const side of [w.a,w.b])w.forces[side]=mobilizedForces(m.targets[side],m.day);
-  syncAutoCompanies(w,true);
+  syncAutoCompanies(w,false);updateRoadAssembly(w);
   for(const side of [w.a,w.b]){const rows=personnelSync(w,side);for(const r of Object.values(rows)){r.reserve=Math.max(r.reserve,Math.floor(r.cap*(m.reserveRatio?.[side]??.5)));r.dailyLost=0;r.dailyReplaced=0}}
   updateCompanyStrength(w);w.stats={front:lines.length,changes:0,losses:0};return true
  }
