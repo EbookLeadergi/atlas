@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id), C=$('map'), G=window.GEO, img=new Image();let ctx=C.getContext('2d');const occCanvas=document.createElement('canvas');img.onload=()=>draw();const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=x=>Math.round(x).toLocaleString('ko-KR'),uid=()=>Math.random().toString(36).slice(2,10),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),copy=x=>JSON.parse(JSON.stringify(x)),dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),palette=['#829ea7','#b5a080','#929d79','#ae8d8c','#9b91b4','#b5ac86','#8d9f9a','#bd9276'];
-let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'고정 도로 지도 (가상)',rail:'게임 철도망',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
+let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'실제 도로 지도 (표시 전용)',rail:'게임 철도망 (계산용)',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
 const riverBoxes=G.rivers.map(r=>r.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]));
 const cityData=[['서울',126.978,37.566],['평양',125.75,39.03],['부산',129.075,35.18],['인천',126.705,37.456],['대전',127.385,36.35],['함흥',127.54,39.92],['신의주',124.4,40.1],['청진',129.78,41.8],['베이징',116.4,39.9],['상하이',121.47,31.23],['선양',123.43,41.8],['하얼빈',126.64,45.76],['블라디보스토크',131.89,43.12],['창춘',125.32,43.82],['난징',118.8,32.06],['도쿄',139.69,35.68],['타이베이',121.56,25.03],['우한',114.3,30.6],['충칭',106.55,29.56],['베를린',13.4,52.52],['파리',2.35,48.86],['런던',-.12,51.5],['바르샤바',21.01,52.23],['프라하',14.42,50.08],['빈',16.37,48.2],['로마',12.5,41.9],['모스크바',37.62,55.75],['키이우',30.52,50.45],['민스크',27.56,53.9],['빌뉴스',25.28,54.69],['리가',24.1,56.95],['탈린',24.75,59.44],['그단스크',18.65,54.35],['칼리닌그라드',20.51,54.71],['브로츠와프',17.04,51.11],['크라쿠프',19.94,50.06],['부다페스트',19.04,47.5],['마르세유',5.37,43.3],['리옹',4.84,45.76],['보르도',-.58,44.84],['비시',3.42,46.13],['마드리드',-3.7,40.42],['리스본',-9.14,38.72],['이스탄불',28.97,41],['헬싱키',24.94,60.17],['스톡홀름',18.07,59.33],['오슬로',10.75,59.91],['코펜하겐',12.57,55.68],['암스테르담',4.9,52.37],['브뤼셀',4.35,50.85],['뮌헨',11.58,48.14],['함부르크',9.99,53.55],['부쿠레슈티',26.1,44.43],['소피아',23.32,42.7],['아테네',23.73,37.98],['벨그라드',20.46,44.82],['뉴델리',77.2,28.6],['카이로',31.24,30.04],['뉴욕',-74,40.71],['워싱턴',-77.03,38.9],['멕시코시티',-99.13,19.43],['상파울루',-46.63,-23.55],['시드니',151.21,-33.87]];
 const ko={Germany:'독일',France:'프랑스',Poland:'폴란드',Russia:'러시아',China:'중국','South Korea':'대한민국','North Korea':'북한',Japan:'일본',Lithuania:'리투아니아',Italy:'이탈리아','United Kingdom':'영국',Austria:'오스트리아',Czechia:'체코',Slovakia:'슬로바키아',Ukraine:'우크라이나',Belarus:'벨라루스',Belgium:'벨기에',Netherlands:'네덜란드',Spain:'스페인',Hungary:'헝가리',Romania:'루마니아'};
@@ -8748,33 +8748,20 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
  // Irregular, entirely fictional decorative street networks. No real transport data.
 
- // Static artwork: the pre-baked road coordinates never change between saves or sessions.
- const fixedRoadStyles=[{zoom:8,width:.90,alpha:.82,color:'#eddbad'},{zoom:26,width:.60,alpha:.72,color:'#e6d9bd'},{zoom:85,width:.45,alpha:.65,color:'#e9e1ce'}];
- const fixedRoadPaths=new WeakMap();let fixedRoadView='',fixedRoadVisible=[];
- function fixedRoadPath(record,tier){
-  let rows=fixedRoadPaths.get(record);if(!rows)fixedRoadPaths.set(record,rows=[]);if(rows[tier])return rows[tier];
-  const p=new Path2D();for(const road of record.tiers[tier]){if(road.length<2)continue;p.moveTo(...road[0]);for(let i=1;i<road.length-1;i++){const a=road[i],b=road[i+1];p.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2)}p.lineTo(...road[road.length-1])}return rows[tier]=p
- }
- function paintDetailRoads(){
-  if(!layers.road||view.z<8||typeof Path2D!=='function')return;
-  const key=[view.lon,view.lat,view.z,W,H].join('/');
-  if(key!==fixedRoadView){fixedRoadView=key;const left=view.lon-W/(2*view.z),right=view.lon+W/(2*view.z),bottom=view.lat-H/(2*view.z),top=view.lat+H/(2*view.z);
-   fixedRoadVisible=(window.ATLAS_FIXED_ROADS||[]).filter(r=>r.box[2]>=left&&r.box[0]<=right&&r.box[3]>=bottom&&r.box[1]<=top)}
-  if(!fixedRoadVisible.length)return;
-  ctx.save();clipLand();atlasWorldTransform();ctx.lineJoin='round';ctx.lineCap='round';
-  for(let i=2;i>=0;i--){const st=fixedRoadStyles[i];if(view.z<st.zoom)continue;ctx.globalAlpha=st.alpha;for(const r of fixedRoadVisible){const p=fixedRoadPath(r,i);ctx.strokeStyle='#817e70';ctx.lineWidth=(st.width+.35)/view.z;ctx.stroke(p);ctx.strokeStyle=st.color;ctx.lineWidth=st.width/view.z;ctx.stroke(p)}}ctx.restore()
- }
 
+ // Public roads are a read-only visual map, independent from fictional game mechanics.
  function paintGameRoads(){
-  if((!layers.road&&!layers.rail)||view.z<7)return;
-  paintDetailRoads();const net=gameRoadNetwork(),left=view.lon-W/(2*view.z),right=view.lon+W/(2*view.z),bottom=view.lat-H/(2*view.z),top=view.lat+H/(2*view.z);
-  ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
-  if(layers.road)for(let tier=1;tier>=0;tier--){const st=gameRoadStyles[tier];if(view.z<st.zoom)continue;
-   ctx.beginPath();for(const e of net.edges){const b=e.box;if(e.tier!==tier||b[2]<left||b[0]>right||b[3]<bottom||b[1]>top)continue;for(let i=0;i<e.p.length;i++){const q=project(e.p[i]);i?ctx.lineTo(...q):ctx.moveTo(...q)}}
-   ctx.strokeStyle='#69665b88';ctx.lineWidth=st.w+.65;ctx.stroke();ctx.strokeStyle=st.color;ctx.lineWidth=st.w;ctx.stroke()
+  const label=$('road-attribution'),overlay=window.ATLAS_ROAD_OVERLAY,enabled=layers.road&&view.z>=3&&overlay;
+  if(label)label.hidden=!enabled;
+  if(!enabled){overlay?.clear()}
+  else if(!window.atlasNavigating){
+   const v=overlay.visible(view,W,H,atlasLowMemory(),()=>{if(!window.atlasNavigating)draw()});
+   const status=$('road-status');if(status)status.textContent=v.failed?' · 도로 연결 실패':v.loading?' · 로딩 중':'';
+   ctx.save();atlasWorldTransform();ctx.lineJoin='round';ctx.lineCap='round';
+   const styles=[['#e0dbca',.52,.77],['#e7d1a0',.9,.91],['#f0dca9',1.38,.95]];
+   for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];if(i===0&&v.z<8)continue;ctx.globalAlpha=alpha;ctx.lineWidth=width/view.z;ctx.strokeStyle=color;for(const t of v.rows)ctx.stroke(t.groups[i])}ctx.restore()
   }
-  if(layers.rail&&view.z>=12){ctx.beginPath();for(const e of net.edges){if(!e.rail||e.box[2]<left||e.box[0]>right||e.box[3]<bottom||e.box[1]>top)continue;for(let i=0;i<e.p.length;i++){const q=project(e.p[i]);i?ctx.lineTo(q[0]+1,q[1]+1):ctx.moveTo(q[0]+1,q[1]+1)}}ctx.strokeStyle='#4e5654';ctx.lineWidth=1.15;ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([])}if(view.z>28)for(const n of net.nodes){if(!n.virtual||n.label!=='가상 지역 거점')continue;const q=project(n.p);if(q[0]<0||q[0]>W||q[1]<0||q[1]>H)continue;ctx.fillStyle='#49514a';ctx.fillRect(q[0]-1.5,q[1]-1.5,3,3)}
-  ctx.restore()
+  if(layers.rail&&view.z>=12){const net=gameRoadNetwork();ctx.save();ctx.beginPath();for(const e of net.edges){if(!e.rail)continue;const q=e.box;if(q[2]<view.lon-W/(2*view.z)||q[0]>view.lon+W/(2*view.z)||q[3]<view.lat-H/(2*view.z)||q[1]>view.lat+H/(2*view.z))continue;for(let i=0;i<e.p.length;i++){const p=project(e.p[i]);i?ctx.lineTo(...p):ctx.moveTo(...p)}}ctx.strokeStyle='#4e5654';ctx.lineWidth=1;ctx.setLineDash([3,4]);ctx.stroke();ctx.restore()}
  }
  // A bounded presentation-only assembly animation. Actual unit counts and final locations
  // remain authoritative in the existing simulation; this does not compute real-world routes.
