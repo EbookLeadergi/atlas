@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id), C=$('map'), G=window.GEO, img=new Image();let ctx=C.getContext('2d');const occCanvas=document.createElement('canvas');img.onload=()=>draw();const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=x=>Math.round(x).toLocaleString('ko-KR'),uid=()=>Math.random().toString(36).slice(2,10),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),copy=x=>JSON.parse(JSON.stringify(x)),dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),palette=['#829ea7','#b5a080','#929d79','#ae8d8c','#9b91b4','#b5ac86','#8d9f9a','#bd9276'];
-let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'게임 도로망 (3등급)',rail:'게임 철도망',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
+let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'게임 도로망 (도시 밀도 · 확대 상세)',rail:'게임 철도망',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
 const riverBoxes=G.rivers.map(r=>r.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]));
 const cityData=[['서울',126.978,37.566],['평양',125.75,39.03],['부산',129.075,35.18],['인천',126.705,37.456],['대전',127.385,36.35],['함흥',127.54,39.92],['신의주',124.4,40.1],['청진',129.78,41.8],['베이징',116.4,39.9],['상하이',121.47,31.23],['선양',123.43,41.8],['하얼빈',126.64,45.76],['블라디보스토크',131.89,43.12],['창춘',125.32,43.82],['난징',118.8,32.06],['도쿄',139.69,35.68],['타이베이',121.56,25.03],['우한',114.3,30.6],['충칭',106.55,29.56],['베를린',13.4,52.52],['파리',2.35,48.86],['런던',-.12,51.5],['바르샤바',21.01,52.23],['프라하',14.42,50.08],['빈',16.37,48.2],['로마',12.5,41.9],['모스크바',37.62,55.75],['키이우',30.52,50.45],['민스크',27.56,53.9],['빌뉴스',25.28,54.69],['리가',24.1,56.95],['탈린',24.75,59.44],['그단스크',18.65,54.35],['칼리닌그라드',20.51,54.71],['브로츠와프',17.04,51.11],['크라쿠프',19.94,50.06],['부다페스트',19.04,47.5],['마르세유',5.37,43.3],['리옹',4.84,45.76],['보르도',-.58,44.84],['비시',3.42,46.13],['마드리드',-3.7,40.42],['리스본',-9.14,38.72],['이스탄불',28.97,41],['헬싱키',24.94,60.17],['스톡홀름',18.07,59.33],['오슬로',10.75,59.91],['코펜하겐',12.57,55.68],['암스테르담',4.9,52.37],['브뤼셀',4.35,50.85],['뮌헨',11.58,48.14],['함부르크',9.99,53.55],['부쿠레슈티',26.1,44.43],['소피아',23.32,42.7],['아테네',23.73,37.98],['벨그라드',20.46,44.82],['뉴델리',77.2,28.6],['카이로',31.24,30.04],['뉴욕',-74,40.71],['워싱턴',-77.03,38.9],['멕시코시티',-99.13,19.43],['상파울루',-46.63,-23.55],['시드니',151.21,-33.87]];
 const ko={Germany:'독일',France:'프랑스',Poland:'폴란드',Russia:'러시아',China:'중국','South Korea':'대한민국','North Korea':'북한',Japan:'일본',Lithuania:'리투아니아',Italy:'이탈리아','United Kingdom':'영국',Austria:'오스트리아',Czechia:'체코',Slovakia:'슬로바키아',Ukraine:'우크라이나',Belarus:'벨라루스',Belgium:'벨기에',Netherlands:'네덜란드',Spain:'스페인',Hungary:'헝가리',Romania:'루마니아'};
@@ -8660,6 +8660,13 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
  const gameRoadStyles=[{label:'주도로',zoom:7,w:1.7,color:'#e7d9a5'},{label:'간선도로',zoom:20,w:1.15,color:'#dfd1b3'},{label:'세부도로',zoom:55,w:.65,color:'#d6d4bf'}];
  let gameRoadCache=null;
+
+ function gameRoadCurve(a,b){
+  const len=dist(a.p,b.p),n=normal(a.p,b.p),steps=clamp(Math.ceil(len/.24),6,24),bend=Math.min(.085,len*.035),phase=((a.i*37+b.i*17)%19)/19*Math.PI*2,points=[a.p];
+  for(let i=1;i<steps;i++){const t=i/steps,base=lerp(a.p,b.p,t),v=bend*Math.sin(Math.PI*t)*(.60*Math.sin(t*Math.PI*3+phase)+.40*Math.sin(t*Math.PI*7+phase*.7));points.push([base[0]+n[0]*v,base[1]+n[1]*v])}
+  points.push(b.p);return points
+ }
+
  function gameRoadNetwork(){
   const stamp=[S.cities?.length,S.claims.length,JSON.stringify(S.base)].join('/');
   if(gameRoadCache?.world===S&&gameRoadCache.stamp===stamp)return gameRoadCache;
@@ -8673,7 +8680,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   function addEdge(a,b,tier){
    const key=[a.i,b.i].sort((a,b)=>a-b).join('/');if(keys.has(key)||dist(a.p,b.p)<.025)return false;
    // Decorative curves drawn from game nodes, not a representation of actual roads.
-   const mid=lerp(a.p,b.p,.5),n=normal(a.p,b.p),bend=Math.min(.13,dist(a.p,b.p)*.07),p=[a.p,[mid[0]+n[0]*bend,mid[1]+n[1]*bend],b.p];
+   const p=gameRoadCurve(a,b);
    keys.add(key);edges.push({a:a.i,b:b.i,tier,rail:tier===0,p,box:bounds(p)});return true
   }
   for(const [owner,list] of byOwner){
@@ -8736,9 +8743,56 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   }
  }
 
+
+ // Fictional visual roads: independent of simulation and not actual infrastructure.
+ const roadDetailLevels=[
+  {spacing:1.6,zoom:7,width:.65,alpha:.60,rural:.19,urban:.72},
+  {spacing:.45,zoom:28,width:.58,alpha:.59,rural:.21,urban:.88},
+  {spacing:.13,zoom:90,width:.48,alpha:.52,rural:.13,urban:.93},
+  {spacing:.04,zoom:300,width:.40,alpha:.46,rural:.07,urban:.98}
+ ];
+ const capitalLikeNames=new Set(['서울','평양','베이징','도쿄','타이베이','베를린','파리','런던','바르샤바','프라하','빈','로마','모스크바','키이우','민스크','빌뉴스','리가','탈린','부다페스트','마드리드','리스본','헬싱키','스톡홀름','오슬로','코펜하겐','암스테르담','브뤼셀','아테네','벨그라드','뉴델리','카이로','워싱턴','멕시코시티']);
+ let detailRoadWorld=null,detailRoadCities=null,detailRoadCityStamp='',detailRoadView='',detailRoadPaths=[],detailRoadTiles=new Map(),detailRoadCityList=[];
+ function roadNoise(x,y,k=0){let v=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(k+1,1442695041);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967296}
+ function roadDensity(p,cities){let d=0;for(const c of cities){const x=(p[0]-c.p[0])*Math.max(.35,Math.cos(c.p[1]*Math.PI/180)),y=p[1]-c.p[1],r=Math.hypot(x,y),radius=c.capital?1.5:.72;d=Math.max(d,Math.exp(-3.5*r*r/(radius*radius))*(c.capital?1:.79))}return d}
+ function roadNode(ix,iy,l){const s=l.spacing;return [(ix+.5+(roadNoise(ix,iy,11)-.5)*.70)*s,(iy+.5+(roadNoise(ix,iy,17)-.5)*.70)*s]}
+ function detailRoadTile(level,tx,ty){
+  const key=level+'/'+tx+'/'+ty;let path=detailRoadTiles.get(key);if(path){detailRoadTiles.delete(key);detailRoadTiles.set(key,path);return path}
+  const l=roadDetailLevels[level],s=l.spacing,size=s*8,pathCities=detailRoadCityList.filter(c=>c.p[0]>=tx*size-5&&c.p[0]<=(tx+1)*size+5&&c.p[1]>=ty*size-3&&c.p[1]<=(ty+1)*size+3);
+  path=new Path2D();
+  for(let ix=tx*8;ix<tx*8+8;ix++)for(let iy=ty*8;iy<ty*8+8;iy++){
+   const a=roadNode(ix,iy,l),density=roadDensity(a,pathCities);
+   for(const [dx,dy,kind] of [[1,0,0],[0,1,1],[1,1,2],[-1,1,3]]){
+    const probability=(l.rural+(l.urban-l.rural)*density)*(kind<2?1:.24),chance=roadNoise(ix,iy,41+kind+level*5);if(chance>probability)continue;
+    const b=roadNode(ix+dx,iy+dy,l),n=normal(a,b),bend=(roadNoise(ix,iy,71+kind)-.5)*s*.64,p=lerp(a,b,.33),q=lerp(a,b,.68);
+    path.moveTo(a[0],a[1]);path.bezierCurveTo(p[0]+n[0]*bend,p[1]+n[1]*bend,q[0]-n[0]*bend*.85,q[1]-n[1]*bend*.85,b[0],b[1])
+   }
+  }
+  detailRoadTiles.set(key,path);const max=atlasLowMemory()?220:420;while(detailRoadTiles.size>max)detailRoadTiles.delete(detailRoadTiles.keys().next().value);return path
+ }
+ function paintDetailRoads(){
+  if(!layers.road||view.z<7||typeof Path2D!=='function')return;
+  const cityStamp=(S.cities||[]).map(c=>c.name+':'+c.p.join(',')+':'+!!c.capital).join('|');
+  if(detailRoadWorld!==S||detailRoadCities!==S.cities||detailRoadCityStamp!==cityStamp){detailRoadWorld=S;detailRoadCities=S.cities;detailRoadCityStamp=cityStamp;detailRoadTiles.clear();detailRoadView='';detailRoadCityList=(S.cities||[]).map(c=>({p:c.p,capital:!!c.capital||capitalLikeNames.has(c.name)}))}
+  const key=[view.lon,view.lat,view.z,W,H].join('/');
+  if(key!==detailRoadView){
+   detailRoadView=key;detailRoadPaths=[];
+   const left=Math.max(-180,view.lon-W/(2*view.z)),right=Math.min(180,view.lon+W/(2*view.z)),bottom=Math.max(-85,view.lat-H/(2*view.z)),top=Math.min(85,view.lat+H/(2*view.z));
+   for(let k=0;k<roadDetailLevels.length;k++){const l=roadDetailLevels[k];if(view.z<l.zoom)continue;
+    const size=l.spacing*8,path=new Path2D(),tiles=[];
+    for(let x=Math.floor(left/size);x<=Math.floor(right/size);x++)for(let y=Math.floor(bottom/size);y<=Math.floor(top/size);y++)tiles.push([x,y]);
+    const cap=atlasLowMemory()?160:300;
+    if(tiles.length>cap){tiles.sort((a,b)=>Math.hypot((a[0]+.5)*size-view.lon,(a[1]+.5)*size-view.lat)-Math.hypot((b[0]+.5)*size-view.lon,(b[1]+.5)*size-view.lat));tiles.length=cap}
+    for(const [x,y] of tiles)path.addPath(detailRoadTile(k,x,y));detailRoadPaths.push({path,l})
+   }
+  }
+  ctx.save();clipLand();atlasWorldTransform();ctx.lineJoin='round';ctx.lineCap='round';
+  for(let i=detailRoadPaths.length-1;i>=0;i--){const {path,l}=detailRoadPaths[i];ctx.globalAlpha=l.alpha;ctx.strokeStyle='#68695d';ctx.lineWidth=(l.width+.25)/view.z;ctx.stroke(path);ctx.strokeStyle='#e8dfc5';ctx.lineWidth=l.width/view.z;ctx.stroke(path)}ctx.restore()
+ }
+
  function paintGameRoads(){
   if((!layers.road&&!layers.rail)||view.z<7)return;
-  const net=gameRoadNetwork(),left=view.lon-W/(2*view.z),right=view.lon+W/(2*view.z),bottom=view.lat-H/(2*view.z),top=view.lat+H/(2*view.z);
+  paintDetailRoads();const net=gameRoadNetwork(),left=view.lon-W/(2*view.z),right=view.lon+W/(2*view.z),bottom=view.lat-H/(2*view.z),top=view.lat+H/(2*view.z);
   ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
   if(layers.road)for(let tier=2;tier>=0;tier--){const st=gameRoadStyles[tier];if(view.z<st.zoom)continue;
    ctx.beginPath();for(const e of net.edges){const b=e.box;if(e.tier!==tier||b[2]<left||b[0]>right||b[3]<bottom||b[1]>top)continue;for(let i=0;i<e.p.length;i++){const q=project(e.p[i]);i?ctx.lineTo(...q):ctx.moveTo(...q)}}
@@ -8754,10 +8808,10 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  function prepareGameTransit(active){
   const key=active.map(w=>w.id+':'+w.mobilization.day).join('/')+'/'+S.companyGroups.length+'/'+view.lon+'/'+view.lat+'/'+view.z+'/'+W+'/'+H;
   if(key===transitKey)return;transitKey=key;transitRows=[];transitIds=new Set();if(!layers.units||!active.length)return;
-  const net=gameRoadNetwork(),ids=new Set(active.map(w=>w.id)),seen=new Set(),max=atlasLowMemory()?64:120;
+  const net=gameRoadNetwork(),ids=new Set(active.map(w=>w.id)),seen=new Set(),max=atlasLowMemory()?120:260;
   for(const g of S.companyGroups){if(!ids.has(g.autoWar)||g.unplaced||g.eliminated||transitRows.length>=max)continue;
    const goal=g.autoTarget||g.p,q=project(goal);if(q[0]<-60||q[0]>W+60||q[1]<-60||q[1]>H+60)continue;
-   const bin=g.owner+'/'+Math.floor(q[0]/17)+'/'+Math.floor(q[1]/17);if(seen.has(bin))continue;seen.add(bin);
+   const bin=g.owner+'/'+Math.floor(q[0]/11)+'/'+Math.floor(q[1]/11);if(seen.has(bin))continue;seen.add(bin);
    const hubs=net.byOwner.get(g.owner)||[];if(!hubs.length)continue;
    const near=hubs.slice().sort((a,b)=>dist(a.p,goal)-dist(b.p,goal)).slice(0,3),end=near[0],linked=net.edges.filter(e=>e.tier<2&&(e.a===end.i||e.b===end.i));
    if(!linked.length)continue;
@@ -8916,7 +8970,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=6.14');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=6.15');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;if(window.atlasNavigating){setTimeout(apply,80);return}const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(window.atlasAnimation?.active())window.atlasAnimation.finish(false);if(job.automatic)clockCommit(clockNow);
 queuedResult=null;inFlight=null;busy(false);const motionNeeded=!window.atlasNavigating&&!!(m.occDelta||m.motion?.length||S.companyGroups?.some((g,i)=>{const p=m.state.companyGroups?.[i];return !p||p.id!==g.id||dist(p.p,g.p)>1e-8}));const old=motionNeeded?window.atlasAnimation?.prepare():null;const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>(atlasLowMemory()?3:12))history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);window.atlasEconomyDay?.();workerEpoch=epoch;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!window.atlasNavigating&&!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const duration=job.automatic&&atlasClock.rate?Math.max(40,atlasClock.next-performance.now()):360;window.atlasAnimation?window.atlasAnimation.begin(old,m,duration):draw()
