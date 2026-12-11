@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id), C=$('map'), G=window.GEO, img=new Image();let ctx=C.getContext('2d');const occCanvas=document.createElement('canvas');img.onload=()=>draw();const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=x=>Math.round(x).toLocaleString('ko-KR'),uid=()=>Math.random().toString(36).slice(2,10),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),copy=x=>JSON.parse(JSON.stringify(x)),dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),palette=['#829ea7','#b5a080','#929d79','#ae8d8c','#9b91b4','#b5ac86','#8d9f9a','#bd9276'];
-let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'실제 도로 지도 (표시 전용)',rail:'게임 철도망 (계산용)',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
+let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,gameRoad:false,rail:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'실제 도로 지도 (표시 전용)',gameRoad:'가상 게임 교통망 (이동·보급)',rail:'게임 철도망 (계산용)',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
 const riverBoxes=G.rivers.map(r=>r.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]));
 const cityData=[['서울',126.978,37.566],['평양',125.75,39.03],['부산',129.075,35.18],['인천',126.705,37.456],['대전',127.385,36.35],['함흥',127.54,39.92],['신의주',124.4,40.1],['청진',129.78,41.8],['베이징',116.4,39.9],['상하이',121.47,31.23],['선양',123.43,41.8],['하얼빈',126.64,45.76],['블라디보스토크',131.89,43.12],['창춘',125.32,43.82],['난징',118.8,32.06],['도쿄',139.69,35.68],['타이베이',121.56,25.03],['우한',114.3,30.6],['충칭',106.55,29.56],['베를린',13.4,52.52],['파리',2.35,48.86],['런던',-.12,51.5],['바르샤바',21.01,52.23],['프라하',14.42,50.08],['빈',16.37,48.2],['로마',12.5,41.9],['모스크바',37.62,55.75],['키이우',30.52,50.45],['민스크',27.56,53.9],['빌뉴스',25.28,54.69],['리가',24.1,56.95],['탈린',24.75,59.44],['그단스크',18.65,54.35],['칼리닌그라드',20.51,54.71],['브로츠와프',17.04,51.11],['크라쿠프',19.94,50.06],['부다페스트',19.04,47.5],['마르세유',5.37,43.3],['리옹',4.84,45.76],['보르도',-.58,44.84],['비시',3.42,46.13],['마드리드',-3.7,40.42],['리스본',-9.14,38.72],['이스탄불',28.97,41],['헬싱키',24.94,60.17],['스톡홀름',18.07,59.33],['오슬로',10.75,59.91],['코펜하겐',12.57,55.68],['암스테르담',4.9,52.37],['브뤼셀',4.35,50.85],['뮌헨',11.58,48.14],['함부르크',9.99,53.55],['부쿠레슈티',26.1,44.43],['소피아',23.32,42.7],['아테네',23.73,37.98],['벨그라드',20.46,44.82],['뉴델리',77.2,28.6],['카이로',31.24,30.04],['뉴욕',-74,40.71],['워싱턴',-77.03,38.9],['멕시코시티',-99.13,19.43],['상파울루',-46.63,-23.55],['시드니',151.21,-33.87]];
 const ko={Germany:'독일',France:'프랑스',Poland:'폴란드',Russia:'러시아',China:'중국','South Korea':'대한민국','North Korea':'북한',Japan:'일본',Lithuania:'리투아니아',Italy:'이탈리아','United Kingdom':'영국',Austria:'오스트리아',Czechia:'체코',Slovakia:'슬로바키아',Ukraine:'우크라이나',Belarus:'벨라루스',Belgium:'벨기에',Netherlands:'네덜란드',Spain:'스페인',Hungary:'헝가리',Romania:'루마니아'};
@@ -8206,7 +8206,7 @@ return (function wrapper(L){
 
  function assignGroup(g){if(g.reserveHold){g.war=null;g.line=null;return}if(g.autoWar&&g.autoFollow!==false&&!g.order)return;g.war=g.autoWar||null;g.line=null;const n=closestFront(g.owner,g.p,g.autoWar||null);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
  function assignCompanies(){for(const g of S.companyGroups)assignGroup(g)}
- function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='move'&&!o.transportChecked){o.transportChecked=true;const to=o.points[o.points.length-1];if(rawControl(g.p)===g.owner&&rawControl(to)===g.owner){const route=gameDomesticRoute(g.owner,g.p,to);if(!route){g.status='도로 연결 대기';o.transportChecked=false;continue}o.points=route;o.index=0;o.transport=true}}const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;g.opContact=(o.kind==='operation'||o.kind==='landing')&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?'상륙 완료 · 육상전':'해상 이동'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
+ function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='move'&&!o.transportChecked){const to=o.destination||o.points[o.points.length-1];o.destination=to.slice();if(!gameDomesticPoint(g.owner,g.p)||!gameDomesticPoint(g.owner,to)){g.status='국내 이동만 가능';continue}const route=gameDomesticRoute(g.owner,g.p,to);if(!route){g.status='도로 연결 대기';continue}o.points=route;o.index=0;o.transport=true;o.transportChecked=true}const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;g.opContact=(o.kind==='operation'||o.kind==='landing')&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?'상륙 완료 · 육상전':'해상 이동'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
  function resolveCompanyOperations(){const groups=new Map();for(const g of S.companyGroups){if(!g.opContact||!branchProfile[g.type]?.front||g.active===0)continue;const enemy=rawControl(g.p);if(!enemy||enemy===g.owner)continue;const w=S.wars.find(w=>w.active&&pair(w,g.owner,enemy));if(!w||w.mobilization?.phase==='assembly')continue;const k=w.id+'/'+g.owner;let group=groups.get(k);if(!group){group={w,owner:g.owner,enemy,polys:[],positions:[]};groups.set(k,group)}const r=.012,ring=Array.from({length:9},(_,i)=>[g.p[0]+r*Math.cos(i*Math.PI/4),g.p[1]+r*Math.sin(i*Math.PI/4)]);ring[8]=ring[0].slice();group.polys.push([ring]);group.positions.push(g.p)}
  for(const v of groups.values()){try{const box=lineBounds([{p:v.positions}],.03),enemy=region(v.enemy,box),area=clip.intersection(clip.union(v.polys),enemy);if(!area.length)continue;const old=ensure(v.w);S.occ.push({owner:v.owner,polys:area,warVector:true,warId:v.w.id});const allBox=lineBounds([...old,{p:v.positions}],.25);reconcile(v.w,old,allBox);S.battles.unshift({id:uid(),date:date(),front:v.w.id,name:name(v.owner)+' · 독립 중대 작전',terrain:'샌드박스 지역 변화',won:true,loss:0,p:v.positions[0]});if(S.battles.length>300)S.battles.pop()}catch(e){v.w.geometryError=String(e.message||e)}}}
 
@@ -8699,14 +8699,22 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  }
 
  // Schematic transportation game graph: all links are fictional, not actual infrastructure.
+
+ // Domestic-only fictional graph. Foreign territory, including allied territory, is not a domestic link.
+ function gameDomesticPoint(owner,p){return legal(p)===owner&&rawControl(p)===owner}
+ function gameDomesticSegment(owner,a,b){
+  const steps=Math.min(64,Math.max(4,Math.ceil(dist(a,b)/.05)));
+  for(let i=0;i<=steps;i++)if(!gameDomesticPoint(owner,lerp(a,b,i/steps)))return false;return true
+ }
+
  let transportCache=null;
  function transportStatus(owner){
   const net=gameRoadNetwork(),stamp=[S.time,S.occ.length,S.claims.length].join('/');
   if(!transportCache||transportCache.net!==net||transportCache.stamp!==stamp||transportCache.occ!==S.occ)transportCache={net,stamp,occ:S.occ,owners:new Map()};
   if(transportCache.owners.has(owner))return transportCache.owners.get(owner);
-  const adj=new Map(),edges=[],hubs=net.byOwner.get(owner)||[],allowed=p=>rawControl(p)===owner;
+  const adj=new Map(),edges=[],hubs=net.byOwner.get(owner)||[],allowed=p=>gameDomesticPoint(owner,p);
   for(const e of net.edges){if(net.nodes[e.a].owner!==owner||net.nodes[e.b].owner!==owner)continue;
-   if(!e.p.every(allowed)||!e.p.slice(1).every((p,i)=>[.25,.5,.75].every(t=>allowed(lerp(e.p[i],p,t)))))continue;
+   if(!e.p.every(allowed)||!e.p.slice(1).every((p,i)=>gameDomesticSegment(owner,e.p[i],p)))continue;
    edges.push(e);for(const [a,b] of [[e.a,e.b],[e.b,e.a]]){let row=adj.get(a);if(!row)adj.set(a,row=[]);row.push({to:b,e})}
   }
   const connected=new Set(),queue=[],root=hubs[0];if(root&&allowed(root.p)){connected.add(root.i);queue.push(root.i)}
@@ -8714,8 +8722,8 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   const result={net,adj,edges,connected,hubs,root};transportCache.owners.set(owner,result);return result
  }
  function gameDomesticRoute(owner,from,to){
-  const s=transportStatus(owner),near=p=>{let n=null,d=Infinity;for(const x of s.hubs){const dd=dist(x.p,p);if(dd<d&&rawControl(x.p)===owner){d=dd;n=x}}return n};
-  const a=near(from),b=near(to);if(!a||!b)return null;
+  const s=transportStatus(owner),near=p=>{let n=null,d=Infinity;for(const x of s.hubs){const dd=dist(x.p,p);if(dd<d&&gameDomesticPoint(owner,x.p)&&gameDomesticSegment(owner,p,x.p)){d=dd;n=x}}return n};
+  if(!gameDomesticPoint(owner,from)||!gameDomesticPoint(owner,to))return null;const a=near(from),b=near(to);if(!a||!b)return null;
   const prev=new Map([[a.i,null]]),queue=[a.i];for(let i=0;i<queue.length&&!prev.has(b.i);i++)for(const v of s.adj.get(queue[i])||[])if(!prev.has(v.to)){prev.set(v.to,{from:queue[i],e:v.e});queue.push(v.to)}
   if(!prev.has(b.i))return null;
   const pieces=[];for(let at=b.i;at!==a.i;){const v=prev.get(at);pieces.push(v.e.a===v.from?v.e.p:v.e.p.slice().reverse());at=v.from}
@@ -8729,9 +8737,9 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
    const cityUsers=new Map(),pending=[];let supplied=0,cut=0,total=0,stocked=0,weighted=0;
    // The game uses one abstract network source per owner; small local delivery radius is a game rule.
    for(const g of units){
-    let best=null,d=Infinity;for(const node of s.hubs){const dd=dist(node.p,g.p);if(dd<d&&rawControl(node.p)===side){d=dd;best=node}}
-    let access=!g.isolated&&!!best&&d<=1.2&&s.connected.has(best.i);
-    if(!access&&!g.isolated){for(const e of s.edges){if(!s.connected.has(e.a))continue;const b=e.box;if(g.p[0]<b[0]-.20||g.p[0]>b[2]+.20||g.p[1]<b[1]-.20||g.p[1]>b[3]+.20)continue;if(e.p.slice(1).some((p,i)=>projection(g.p,e.p[i],p).d<.20)){access=true;break}}}
+    let best=null,d=Infinity;for(const node of s.hubs){const dd=dist(node.p,g.p);if(dd<d&&gameDomesticPoint(side,node.p)){d=dd;best=node}}
+    let access=!g.isolated&&!!best&&d<=1.2&&s.connected.has(best.i)&&gameDomesticSegment(side,best.p,g.p);
+    if(!access&&!g.isolated){for(const e of s.edges){if(!s.connected.has(e.a))continue;const b=e.box;if(g.p[0]<b[0]-.20||g.p[0]>b[2]+.20||g.p[1]<b[1]-.20||g.p[1]>b[3]+.20)continue;if(e.p.slice(1).some((p,i)=>{const a=e.p[i],v=projection(g.p,a,p);return v.d<.20&&gameDomesticSegment(side,lerp(a,p,clamp(v.t,0,1)),g.p)})){access=true;break}}}
     const city=best&&!best.virtual&&d<.22?best:null;
     if(!access&&city){let a=cityUsers.get(city.i);if(!a)cityUsers.set(city.i,a=[]);a.push(g)}
     pending.push({g,access,city});g.supplyConnected=access;total+=g.active;
@@ -8761,6 +8769,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
    const styles=[['#e0dbca',.52,.77],['#e7d1a0',.9,.91],['#f0dca9',1.38,.95]];
    for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];if(i===0&&v.z<8)continue;ctx.globalAlpha=alpha;ctx.lineWidth=width/view.z;ctx.strokeStyle=color;for(const t of v.rows)ctx.stroke(t.groups[i])}ctx.restore()
   }
+  if(layers.gameRoad&&view.z>=7){const net=gameRoadNetwork();ctx.save();ctx.beginPath();for(const e of net.edges){if(e.box[2]<view.lon-W/(2*view.z)||e.box[0]>view.lon+W/(2*view.z)||e.box[3]<view.lat-H/(2*view.z)||e.box[1]>view.lat+H/(2*view.z))continue;for(let i=0;i<e.p.length;i++){const p=project(e.p[i]);i?ctx.lineTo(...p):ctx.moveTo(...p)}}ctx.strokeStyle='#78b5c4';ctx.lineWidth=1.25;ctx.setLineDash([5,3]);ctx.stroke();ctx.restore()}
   if(layers.rail&&view.z>=12){const net=gameRoadNetwork();ctx.save();ctx.beginPath();for(const e of net.edges){if(!e.rail)continue;const q=e.box;if(q[2]<view.lon-W/(2*view.z)||q[0]>view.lon+W/(2*view.z)||q[3]<view.lat-H/(2*view.z)||q[1]>view.lat+H/(2*view.z))continue;for(let i=0;i<e.p.length;i++){const p=project(e.p[i]);i?ctx.lineTo(...p):ctx.moveTo(...p)}}ctx.strokeStyle='#4e5654';ctx.lineWidth=1;ctx.setLineDash([3,4]);ctx.stroke();ctx.restore()}
  }
  // A bounded presentation-only assembly animation. Actual unit counts and final locations
@@ -8775,11 +8784,11 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
    const goal=g.autoTarget||g.p,q=project(goal);if(q[0]<-60||q[0]>W+60||q[1]<-60||q[1]>H+60)continue;
    const bin=g.owner+'/'+Math.floor(q[0]/11)+'/'+Math.floor(q[1]/11);if(seen.has(bin))continue;seen.add(bin);
    const hubs=net.byOwner.get(g.owner)||[];if(!hubs.length)continue;
-   const near=hubs.slice().sort((a,b)=>dist(a.p,goal)-dist(b.p,goal)).slice(0,3),end=near[0],linked=net.edges.filter(e=>e.tier<2&&(e.a===end.i||e.b===end.i));
+   const near=hubs.filter(n=>gameDomesticPoint(g.owner,n.p)).sort((a,b)=>dist(a.p,goal)-dist(b.p,goal)).slice(0,3),end=near[0];if(!end)continue;const linked=transportStatus(g.owner).edges.filter(e=>e.tier<2&&(e.a===end.i||e.b===end.i));
    if(!linked.length)continue;
    const hash=transitHash(g.id),edge=linked[hash%linked.length],path=edge.b===end.i?edge.p:edge.p.slice().reverse();
    // Last connector is a purely illustrative segment to the existing in-game destination.
-   const route=[...path,goal];transitIds.add(g.id);transitRows.push({g,route,goal,war:g.autoWar,offset:(hash%19)/100})
+   if(!gameDomesticSegment(g.owner,path[path.length-1],goal))continue;const route=[...path,goal];transitIds.add(g.id);transitRows.push({g,route,goal,war:g.autoWar,offset:(hash%19)/100})
   }
  }
  function clearGameTransit(){if(transitCanvas){transitCanvas.remove();transitCanvas.width=1;transitCanvas.height=1;transitCanvas=null}transitRows=[];transitIds.clear();transitKey=''}
@@ -8932,7 +8941,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=6.15');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=6.17.1');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;if(window.atlasNavigating){setTimeout(apply,80);return}const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(window.atlasAnimation?.active())window.atlasAnimation.finish(false);if(job.automatic)clockCommit(clockNow);
 queuedResult=null;inFlight=null;busy(false);const motionNeeded=!window.atlasNavigating&&!!(m.occDelta||m.motion?.length||S.companyGroups?.some((g,i)=>{const p=m.state.companyGroups?.[i];return !p||p.id!==g.id||dist(p.p,g.p)>1e-8}));const old=motionNeeded?window.atlasAnimation?.prepare():null;const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>(atlasLowMemory()?3:12))history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);window.atlasEconomyDay?.();workerEpoch=epoch;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!window.atlasNavigating&&!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const duration=job.automatic&&atlasClock.rate?Math.max(40,atlasClock.next-performance.now()):360;window.atlasAnimation?window.atlasAnimation.begin(old,m,duration):draw()
