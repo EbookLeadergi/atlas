@@ -8,14 +8,29 @@
  function value(bytes){let v=null;fields(bytes,(f,w,r)=>{if(f===1&&w===2){v=utf.decode(r.block());return true}return false});return v}
  function packed(bytes){const r=reader(bytes),a=[];while(r.pos<r.end)a.push(r.v());return a}
  function decode(bytes,z,x,y){
-  const groups=[new Path2D(),new Path2D(),new Path2D()],scale=2**z;let vertices=0;
+  const groups=[new Path2D(),new Path2D(),new Path2D()],scale=2**z,places=[];let vertices=0;
   const maxVertices=90000,zig=v=>(v%2?-(v+1)/2:v/2);
   fields(new Uint8Array(bytes),(f,w,r)=>{
    if(f!==3||w!==2)return false;
    const layer=r.block(),features=[],keys=[],vals=[];let name='',extent=4096;
    fields(layer,(f,w,r)=>{if(f===1&&w===2){name=utf.decode(r.block());return true}if(f===2&&w===2){features.push(r.block());return true}if(f===3&&w===2){keys.push(utf.decode(r.block()));return true}if(f===4&&w===2){vals.push(value(r.block()));return true}if(f===5&&w===0){extent=r.v();return true}return false});
-   if(name!=='transportation'||!extent)return true;
-   const ci=keys.indexOf('class');
+   if((name!=='transportation'&&name!=='place')||!extent)return true;
+   const ci=keys.indexOf('class'),ni=keys.indexOf('name'),ki=keys.indexOf('name:ko'),ei=keys.indexOf('name:en');
+   if(name==='place'){
+    for(const feature of features){
+     let type=0,tags=[],geometry=null;
+     fields(feature,(f,w,r)=>{if(f===2&&w===2){tags=packed(r.block());return true}if(f===3&&w===0){type=r.v();return true}if(f===4&&w===2){geometry=r.block();return true}return false});
+     if(type!==1||!geometry)continue;
+     const props=new Map();for(let i=0;i+1<tags.length;i+=2)props.set(tags[i],vals[tags[i+1]]);
+     const cls=props.get(ci),rank=['city','town','village','hamlet','suburb','neighbourhood','isolated_dwelling'].indexOf(cls);
+     if(rank<0)continue;
+     const g=reader(geometry),cmd=g.v();if(cmd%8!==1||g.pos>=g.end)continue;
+     const xx=zig(g.v()),yy=zig(g.v());if(xx<0||xx>=extent||yy<0||yy>=extent)continue;
+     const lon=(x+xx/extent)/scale*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+yy/extent)/scale)))*180/Math.PI;
+     places.push({p:[lon,lat],rank,name:props.get(ki)||props.get(ni)||props.get(ei)||''});
+    }
+    return true
+   }
    for(const feature of features){if(vertices>=maxVertices)break;
     let type=0,tags=[],geometry=null;
     fields(feature,(f,w,r)=>{if(f===2&&w===2){tags=packed(r.block());return true}if(f===3&&w===0){type=r.v();return true}if(f===4&&w===2){geometry=r.block();return true}return false});
@@ -28,11 +43,11 @@
      for(let i=0;i<count;i++){xx+=zig(g.v());yy+=zig(g.v());const lon=(x+xx/extent)/scale*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+yy/extent)/scale)))*180/Math.PI;cmd===1?path.moveTo(lon,lat):path.lineTo(lon,lat);vertices++;if(vertices>=maxVertices)break}
     }
    }return true
-  });return {groups,vertices}
+  });return {groups,vertices,places}
  }
  const cache=new Map(),pending=new Map(),wanted=new Map();let active=0,redraw=null,timer=0,revision=0,smallMode=false;
  function notify(){revision++;if(timer)return;timer=setTimeout(()=>{timer=0;redraw?.()},180)}
- function trim(){let points=0;for(const v of cache.values())points+=v.vertices||0;for(const [k,v] of cache){if(cache.size<=(smallMode?120:220)&&points<=(smallMode?2000000:4000000))break;if(wanted.has(k))continue;cache.delete(k);points-=v.vertices||0}}
+ function trim(){let points=0;for(const v of cache.values())points+=v.vertices||0;for(const [k,v] of cache){if(cache.size<=(smallMode?180:330)&&points<=(smallMode?2000000:4000000))break;if(wanted.has(k))continue;cache.delete(k);points-=v.vertices||0}}
  function pump(){for(const [key,t] of wanted){if(active>=(smallMode?4:6))break;if(cache.has(key)||pending.has(key))continue;
   active++;const c=new AbortController();pending.set(key,c);
   fetch('https://tiles.openfreemap.org/planet/latest/'+key+'.pbf',{signal:c.signal,cache:'force-cache'}).then(r=>{if(!r.ok)throw Error('tile '+r.status);return r.arrayBuffer()})
@@ -46,7 +61,7 @@
   redraw=draw;const left=Math.max(-180,view.lon-W/(2*view.z)),right=Math.min(180,view.lon+W/(2*view.z)),bottom=Math.max(-85.05,view.lat-H/(2*view.z)),top=Math.min(85.05,view.lat+H/(2*view.z));
   smallMode=small;
   // Load a complete overview first, then finer tiles across the entire visible region.
-  const budget=small?80:150,ideal=Math.min(14,Math.max(8,Math.ceil(Math.log2(view.z*360/65))));
+  const budget=small?120:220,ideal=Math.min(14,Math.max(9,Math.ceil(Math.log2(view.z*360/48))));
   let z=ideal;while(z>3&&tiles(left,right,bottom,top,z).length>budget)z--;
   const baseZ=Math.max(3,z-1),base=tiles(left,right,bottom,top,baseZ),list=tiles(left,right,bottom,top,z);
   wanted.clear();for(const t of base)wanted.set(t.key,t);

@@ -8762,13 +8762,13 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  // The visible network is the same fixed fictional graph used by the game.
  let fixedRoadPaths=null,detailRoadKey='',detailRoadCanvas=null;
  function paintGameRoads(){
-  const label=$('road-attribution'),overlay=window.ATLAS_ROAD_OVERLAY,enabled=layers.road&&view.z>=3&&overlay;
+  const label=$('road-attribution'),overlay=window.ATLAS_ROAD_OVERLAY,enabled=(layers.road||layers.city)&&view.z>=3&&overlay;
   if(label)label.hidden=!enabled;
   if(!enabled)overlay?.clear();
   else if(!window.atlasNavigating){
    const v=overlay.visible(view,W,H,atlasLowMemory(),()=>{if(!window.atlasNavigating)draw()});
    const status=$('road-status');if(status)status.textContent=v.failed?' · 도로 연결 실패':v.loading?' · 로딩 중':'';
-   const key=[view.lon,view.lat,view.z,W,H,C.width,C.height,v.revision,v.z].join('/');
+   const key=[view.lon,view.lat,view.z,W,H,C.width,C.height,v.revision,v.z,layers.road,layers.city,layers.labels].join('/');
    if(!detailRoadCanvas)detailRoadCanvas=document.createElement('canvas');
    if(key!==detailRoadKey){
     detailRoadKey=key;detailRoadCanvas.width=C.width;detailRoadCanvas.height=C.height;
@@ -8776,7 +8776,29 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
     r.setTransform(dx*view.z,0,0,-dy*view.z,dx*(W/2-view.lon*view.z),dy*(H/2+view.lat*view.z));
     r.lineJoin='round';r.lineCap='round';
     const styles=[['#d8d4c4',view.z<30?.42:.65,.82],['#e7d1a0',.85,.94],['#f0dca9',1.25,.98]];
-    for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];r.globalAlpha=alpha;r.lineWidth=width/view.z;r.strokeStyle=color;for(const t of v.rows)r.stroke(t.groups[i])}
+    if(layers.road)for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];r.globalAlpha=alpha;r.lineWidth=width/view.z;r.strokeStyle=color;for(const t of v.rows)r.stroke(t.groups[i])}
+    if(layers.city){
+     r.setTransform(dx,0,0,dy,0,0);r.globalAlpha=1;
+     const places=v.rows.flatMap(t=>t.places||[]).sort((a,b)=>a.rank-b.rank),dots=new Set(),names=new Set();
+     for(const c of places){
+      const x=(c.p[0]-view.lon)*view.z+W/2,y=(view.lat-c.p[1])*view.z+H/2;
+      if(x<0||x>W||y<0||y>H)continue;
+      const cell=Math.floor(x/3)+'/'+Math.floor(y/3);if(dots.has(cell))continue;dots.add(cell);
+      const size=c.rank===0?2.5:c.rank===1?1.8:c.rank===2?1.25:.85;
+      r.fillStyle=c.rank<=1?'#f5ead3':'#e5d8bc';r.strokeStyle='#35403a';r.lineWidth=.65;
+      r.beginPath();r.arc(x,y,size,0,Math.PI*2);r.fill();r.stroke();
+     }
+     if(layers.labels){
+      r.font='10px system-ui';r.textBaseline='bottom';r.lineWidth=2.5;r.strokeStyle='#25322e';r.fillStyle='#f5edda';
+      for(const c of places){
+       if(!c.name||c.rank>(view.z<20?0:view.z<45?1:view.z<110?2:4))continue;
+       const x=(c.p[0]-view.lon)*view.z+W/2,y=(view.lat-c.p[1])*view.z+H/2;
+       if(x<5||x>W-10||y<12||y>H)continue;
+       const w=r.measureText(c.name).width,keys=[];for(let i=Math.floor((x+4)/42);i<=Math.floor((x+4+w)/42);i++)for(let j=Math.floor((y-15)/14);j<=Math.floor(y/14);j++)keys.push(i+'/'+j);
+       if(keys.some(k=>names.has(k)))continue;keys.forEach(k=>names.add(k));r.strokeText(c.name,x+4,y-3);r.fillText(c.name,x+4,y-3);
+      }
+     }
+    }
    }
    ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(detailRoadCanvas,0,0);ctx.restore()
   }
