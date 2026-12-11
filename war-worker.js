@@ -8028,8 +8028,9 @@ const clip=vectorClip;
     g.line=l.id;
     if(g.isolated&&owns(g.p,side)){g.status='포위 상태';continue}
     if(g.transferPending){g.status='집결 수송 중';continue}
-    if(g.isolated&&!owns(g.p,side)){const r=w.personnel?.[side]?.[k],n=Math.min(g.active||0,r?.active||0);if(r){r.active-=n;r.lost+=n;r.dailyLost+=n}g.active=0;g.eliminated=true;g.unplaced=true;g.line=null;g.status='포위 전투 불능';continue}if(g.unplaced||!owns(g.p,side)){g.p=target.slice();g.unplaced=false;g.corrected=true;g.status='아군 영역 재배치';continue}
+    if(g.isolated&&!owns(g.p,side)){g.status='포위 상태 · 위치 확인';continue}if(g.unplaced||!owns(g.p,side)){g.p=target.slice();g.unplaced=false;g.corrected=true;g.status='아군 영역 재배치';continue}
     if(!move||country(side)?.mode==='정지')continue;
+    if(!g.isolated&&gameReadiness(g)<.25){g.status='재편성 · 병력 보충 대기';continue}
     const delta=dist(g.p,target);
     if(delta<.004){g.status=duty.layer?duty.layer+'차 방어선 유지':duty.role==='fire'?(g.fireDay===S.time?'포격 지원':'포격 지원 대기'):roleTitle[duty.role]+' 대기';continue}
     const step=.042*branchProfile[k].mob,q=delta<=step?target:lerp(g.p,target,step/delta);
@@ -8098,9 +8099,9 @@ const clip=vectorClip;
   const a=personnelSync(w,w.a),b=personnelSync(w,w.b),total=r=>Object.values(r).reduce((n,x)=>n+x.active,0),pa=total(a),pb=total(b);
   const live=lines.length&&pa>0&&pb>0&&(w.auto[w.a]||w.auto[w.b]);const deficits=new Map();for(const g of S.companyGroups)if((g.autoWar===w.id||g.war===w.id)&&(g.isolated||g.eliminated||g.supplyConnected===false)){const key=g.owner+'/'+g.type;deficits.set(key,(deficits.get(key)||0)+Math.max(0,personnelSize[g.type]-(g.active||0)))}
   for(const [rows,own,enemy] of [[a,pa,pb],[b,pb,pa]])for(const [k] of forceTypes){const r=rows[k],pressure=enemy/Math.max(1,own+enemy),rate=branchProfile[k].loss;
-   const expected=live?r.active*(.0015+.009*pressure)*rate+(r.carry||0):0,lost=Math.min(r.active,Math.floor(expected));
+   const expected=live?r.active*(.0006+.0032*pressure)*rate+(r.carry||0):0,lost=Math.min(r.active,Math.floor(expected));
    r.carry=live?expected-Math.floor(expected):0;r.active-=lost;
-   const isolated=deficits.get((rows===a?w.a:w.b)+'/'+k)||0;const add=Math.min(r.reserve,Math.max(0,r.cap-r.active-isolated),Math.max(0,Math.floor(r.cap*.0035)));
+   const isolated=deficits.get((rows===a?w.a:w.b)+'/'+k)||0;const add=Math.min(r.reserve,Math.max(0,r.cap-r.active-isolated),Math.max(0,Math.floor(r.cap*.0045)));
    r.reserve-=add;r.active+=add;r.lost+=lost;r.replaced+=add;r.dailyLost=lost;r.dailyReplaced=add
   }
  }
@@ -8175,7 +8176,8 @@ const clip=vectorClip;
   const ring=l.boundary||l.p,box=bounds(ring),owner=gamePocketSide(w,l);
   if(!owner)return null;
   const inside=p=>p[0]>=box[0]&&p[0]<=box[2]&&p[1]>=box[1]&&p[1]<=box[3]&&ringContains(p,ring);
-  const contained=S.companyGroups.filter(g=>g.owner===owner&&(g.war===w.id||g.autoWar===w.id)&&inside(g.p));
+  const contained=S.companyGroups.filter(g=>g.owner===owner&&inside(g.p));
+  if(contained.some(g=>!g.eliminated&&!g.surrendered&&g.active>0))return null;
   const resolved=contained.length>0&&contained.every(g=>g.eliminated||g.surrendered||g.active===0);
   if(!resolved&&Math.abs(areaRing(ring))>.025)return null;
   if(!resolved&&(S.cities||[]).some(c=>inside(c.p)&&rawControl(c.p)===owner))return null;
@@ -8202,14 +8204,21 @@ const clip=vectorClip;
   const pockets=lines.filter(l=>l.closed&&l.p.length>3).map(l=>({l,side:gamePocketSide(w,l),ring:l.boundary||l.p,box:bounds(l.boundary||l.p)}));
   for(const g of S.companyGroups){if(g.eliminated||g.surrendered||(g.war!==w.id&&g.autoWar!==w.id))continue;
    const p=pockets.find(x=>x.side===g.owner&&g.p[0]>=x.box[0]&&g.p[0]<=x.box[2]&&g.p[1]>=x.box[1]&&g.p[1]<=x.box[3]&&ringContains(g.p,x.ring));
-   if(p){g.isolated=true;g.isolationDays=(g.isolationDays||0)+1;g.pocketLine=p.l.id}else{g.isolated=false;g.isolationDays=0;g.pocketLine=null}
+   if(p){g.isolated=true;g.isolationDays=(g.isolationDays||0)+1;g.pocketLine=p.l.id}else{g.isolated=false;g.isolationDays=0;g.emptySupplyDays=0;g.pocketLine=null}
   }
+ }
+ // Abstract sandbox balance; reversible low-readiness state is distinct from removal.
+ function gameReadiness(g){return clamp((g.active||0)/Math.max(1,personnelSize[g.type]),0,1)}
+ function gamePocketOutcome(g){
+  if(!g.isolated||g.eliminated||g.surrendered)return 'hold';
+  return (g.emptySupplyDays||0)>=10&&(g.isolationDays||0)>=14?'surrender':'hold'
  }
  function pocketAttrition(w){
   let trapped=0,loss=0;for(const g of S.companyGroups){if((g.war!==w.id&&g.autoWar!==w.id)||!g.isolated||g.active<=0)continue;trapped+=g.active;
    const r=w.personnel?.[g.owner]?.[g.type];if(!r)continue;
-   if(g.supply<=0&&(g.isolationDays||0)>=3){const captured=gameSurrender(w,g);w.surrendered=(w.surrendered||0)+captured;continue}
-   const n=Math.min(g.active,r.active,Math.max(1,Math.floor(g.active*Math.min(.06,(.005+(g.isolationDays||0)*.0015)*(1.15-(g.supply??1))))));
+   g.emptySupplyDays=(g.supply??1)<=.001?(g.emptySupplyDays||0)+1:0;
+   if(gamePocketOutcome(g)==='surrender'){const captured=gameSurrender(w,g);w.surrendered=(w.surrendered||0)+captured;continue}
+   const expected=g.active*Math.min(.012,.0015+(g.isolationDays||0)*.0005)*(1-(g.supply??1))+(g.pocketCarry||0),n=Math.min(g.active,r.active,Math.floor(expected));g.pocketCarry=expected-Math.floor(expected);
    g.active-=n;r.active-=n;r.lost+=n;r.dailyLost+=n;loss+=n;if(!g.active){g.eliminated=true;g.unplaced=true;g.order=null;g.line=null;g.transferPending=false;delete g.assemblyRoute}g.status=g.active?'포위 · 보급 단절':'전투 불능'
   }return {trapped,loss}
  }
@@ -8233,7 +8242,7 @@ const clip=vectorClip;
   const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),anti=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
   for(const g of S.companyGroups){
    if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
-   const active=g.active??personnelSize[g.type];if(active<=0||g.order?.kind==='landing'&&!rawControl(g.p))continue;
+   const active=g.active??personnelSize[g.type];if(active<=0||g.eliminated||g.surrendered||g.order?.kind==='landing'&&!rawControl(g.p))continue;
    const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor?g.frontAnchor:g.p;
    let idx=0,best=Infinity;for(let j=0;j<count;j++){const d=dist(anchor,centers[j]);if(d<best){idx=j;best=d}}
    const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
@@ -8434,12 +8443,12 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
     if(!access&&!g.isolated){for(const e of s.edges){if(!s.connected.has(e.a))continue;const b=e.box;if(g.p[0]<b[0]-.20||g.p[0]>b[2]+.20||g.p[1]<b[1]-.20||g.p[1]>b[3]+.20)continue;if(e.p.slice(1).some((p,i)=>{const a=e.p[i],v=projection(g.p,a,p);return v.d<.20&&gameDomesticSegment(side,lerp(a,p,clamp(v.t,0,1)),g.p)})){access=true;break}}}
     const city=gameNearestNode(s,g.p,.22,n=>!n.virtual);
     if(!access&&city){let a=cityUsers.get(city.i);if(!a)cityUsers.set(city.i,a=[]);a.push(g)}
-    pending.push({g,access,city});g.supplyConnected=access;total+=g.active;
+    const unknown=!g.isolated&&!access&&rawControl(g.p)===side&&(!best||!s.edges.length);pending.push({g,access,city,unknown});g.supplyConnected=unknown?undefined:access;total+=g.active;
    }
    const local=new Map();
    for(const node of s.hubs){if(node.virtual)continue;const key=side+'/'+node.label+'/'+node.p.join(','),old=w.cityStores[key]??100,using=cityUsers.get(node.i)||[],stock=s.connected.has(node.i)?Math.min(100,old+12):Math.max(0,old-(using.length?6:1));w.cityStores[key]=stock;local.set(node.i,old>0&&stock>0)}
-   for(const {g,access,city} of pending){const buffered=!access&&city&&local.get(city.i);g.supply=clamp((g.supply??1)+(access?.18:buffered?-.035:-.14),0,1);if(access)supplied+=g.active;else{cut+=g.active;if(buffered)stocked+=g.active}weighted+=g.supply*g.active}
-   w.supplyStats[side]={supplied,cut,stocked,total,average:total?weighted/total:0}
+   let unknownTotal=0;for(const {g,access,city,unknown} of pending){const buffered=!access&&city&&local.get(city.i);g.supply=unknown?clamp((g.supply??1)+.035,.45,1):clamp((g.supply??1)+(access?.18:buffered?-.015:-.055),0,1);if(access)supplied+=g.active;else if(unknown)unknownTotal+=g.active;else{cut+=g.active;if(buffered)stocked+=g.active}weighted+=g.supply*g.active}
+   w.supplyStats[side]={supplied,cut,stocked,unknown:unknownTotal,total,average:total?weighted/total:0}
   }
  }
 
