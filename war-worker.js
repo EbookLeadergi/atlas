@@ -7749,7 +7749,7 @@ const clip=vectorClip;
  function state(){
   S.wars??=[];S.warCells??={};S.companyGroups??=[];for(const g of S.companyGroups)if(!g.independent){g.independent=true;g.p=(g.anchor||g.p).slice();g.war=null;g.line=null;g.order=null;g.status='대기'}
   if(Object.keys(S.warCells).length){const grouped=new Map();for(const [k,v] of Object.entries(S.warCells)){const [x,y]=k.split(',').map(Number),d=.12;if(!grouped.has(v.owner))grouped.set(v.owner,[]);grouped.get(v.owner).push(rect([x*d,y*d,(x+1)*d,(y+1)*d])[0])}for(const [owner,polys] of grouped){let merged=[];try{for(let i=0;i<polys.length;i+=100)merged=union(merged,clip.union(...polys.slice(i,i+100).map(p=>[p])))}catch(e){merged=polys}S.occ.push({owner,polys:merged,warVector:true})}S.warCells={};log('기존 점령 상태 변환','이전 격자 저장을 벡터 영토로 이전','시스템')}
-  for(const w of S.wars){w.lines??=null;w.orders??=[];if(w.orders.some(o=>!Array.isArray(o.goal)))w.orders=w.orders.filter(o=>Array.isArray(o.goal));w.stats??={front:0,changes:0};w.taken??={[w.a]:0,[w.b]:0};w.forces??={[w.a]:{inf:24,armor:8,arty:6},[w.b]:{inf:24,armor:8,arty:6}};if(w.companyVersion!==1){for(const f of Object.values(w.forces))for(const k of ['inf','armor','arty'])f[k]=Math.max(0,Math.round((f[k]||0)*3));w.companyVersion=1}}
+  for(const w of S.wars){w.lines??=null;w.orders??=[];if(w.orders.some(o=>!Array.isArray(o.goal)))w.orders=w.orders.filter(o=>Array.isArray(o.goal));w.stats??={front:0,changes:0};w.taken??={[w.a]:0,[w.b]:0};w.forces??={[w.a]:{inf:24,armor:8,arty:6},[w.b]:{inf:24,armor:8,arty:6}};if(w.companyVersion!==1){for(const f of Object.values(w.forces))for(const k of ['inf','armor','arty'])f[k]=Math.max(0,Math.round((f[k]||0)*3));w.companyVersion=1}for(const f of Object.values(w.forces))f.mech??=0}
  }
  function seed(w){
   const polys=[];for(const g of G.countries)if(S.base[g.id]===w.a)polys.push(...g.polys);
@@ -7867,9 +7867,29 @@ const clip=vectorClip;
 
  function ensure(w){if(!w.lines)seed(w);if(w.topologyVersion!==2){const b=lineBounds(w.lines);if(b)reconcile(w,w.lines,b);else w.topologyVersion=2}return w.lines}
 
- const forceTypes=[['inf','보병','기본 전투'],['armor','기갑','기동 보너스'],['arty','포병','지원 보너스']];
- const totalForce=f=>f?f.inf+f.armor+f.arty:0,emptyForce=()=>({inf:0,armor:0,arty:0});
- function forcesTotal(w,side){const f={...w.forces[side]};for(const g of S.companyGroups)if(g.owner===side&&g.war===w.id&&w.active)f[g.type]+=g.count;return f}
+ const forceTypes=[['inf','보병','기본 전투'],['armor','전차','기동 보너스'],['mech','기계화보병','기동 보병'],['arty','포병','지원 보너스']];
+ const personnelSize={inf:120,armor:65,mech:100,arty:95};
+ function personnelSync(w,side){
+  w.personnel??={};const rows=w.personnel[side]??={},f=forcesTotal(w,side);
+  for(const [k] of forceTypes){const cap=Math.max(0,Math.round((f[k]||0)*personnelSize[k]));let r=rows[k];
+   if(!r){rows[k]={cap,active:cap,reserve:Math.floor(cap*.5),lost:0,replaced:0,dailyLost:0,dailyReplaced:0,carry:0};continue}
+   if(cap!==r.cap){r.active=cap>r.cap?Math.min(cap,r.active+cap-r.cap):Math.round(r.active*cap/Math.max(1,r.cap));r.cap=cap}
+  }return rows
+ }
+ function personnelDay(w,lines){
+  const a=personnelSync(w,w.a),b=personnelSync(w,w.b),total=r=>Object.values(r).reduce((n,x)=>n+x.active,0),pa=total(a),pb=total(b);
+  const live=lines.length&&pa>0&&pb>0&&(w.auto[w.a]||w.auto[w.b]);
+  for(const [rows,own,enemy] of [[a,pa,pb],[b,pb,pa]])for(const [k] of forceTypes){const r=rows[k],pressure=enemy/Math.max(1,own+enemy),rate={inf:1,armor:.7,mech:.82,arty:.48}[k];
+   const expected=live?r.active*(.0015+.009*pressure)*rate+(r.carry||0):0,lost=Math.min(r.active,Math.floor(expected));
+   r.carry=live?expected-Math.floor(expected):0;r.active-=lost;
+   const add=Math.min(r.reserve,Math.max(0,r.cap-r.active),Math.max(0,Math.floor(r.cap*.0035)));
+   r.reserve-=add;r.active+=add;r.lost+=lost;r.replaced+=add;r.dailyLost=lost;r.dailyReplaced=add
+  }
+ }
+ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return f;const r={};for(const [k] of forceTypes){const p=rows[k];r[k]=(f[k]||0)*(p?.cap?p.active/p.cap:0)}return r}
+
+ const totalForce=f=>f?f.inf+f.armor+(f.mech||0)+f.arty:0,emptyForce=()=>({inf:0,armor:0,mech:0,arty:0});
+ function forcesTotal(w,side){const f={...w.forces[side],mech:w.forces[side]?.mech||0};for(const g of S.companyGroups)if(g.owner===side&&g.war===w.id&&w.active)f[g.type]+=g.count;return f}
  function closestFront(owner,p,preferred){let best=null;for(const w of S.wars){if(!w.active||!countriesOf(w).includes(owner)||(preferred&&w.id!==preferred))continue;for(const l of w.lines||[]){const b=bounds(l.p);const dd=Math.hypot(Math.max(b[0]-p[0],0,p[0]-b[2]),Math.max(b[1]-p[1],0,p[1]-b[3]));if(best&&dd>best.d)continue;for(let i=1;i<l.p.length;i++){const a=l.p[i-1],b=l.p[i],pr=projection(p,a,b);if(!best||pr.d<best.d)best={w,l,d:pr.d,p:lerp(a,b,pr.t)}}}}return best}
 
  function assignGroup(g){g.war=null;g.line=null;const n=closestFront(g.owner,g.p);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
@@ -7886,19 +7906,19 @@ const clip=vectorClip;
   for(const g of groups){const row=data.get(g.line)?.[g.owner];if(row)row[g.type]+=g.count}
   allocationCache.set(w,{lines:ls,key,data});return data
  }
- function forcePower(w,side,f=forcesTotal(w,side)){return (f.inf+f.armor*1.15+Math.min(f.arty,f.inf+f.armor)*.35)*(w.power[side]||100)/300}
+ function forcePower(w,side,f=forcesTotal(w,side)){return (f.inf+f.armor*1.15+(f.mech||0)*1.08+Math.min(f.arty,f.inf+f.armor+(f.mech||0))*.35)*(w.power[side]||100)/300}
 
  function quad(a,b,c,d){const r=[a,b,d,c,a];let area=0;for(let i=1;i<r.length;i++)area+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return Math.abs(area)>1e-12?[[r]]:null}
  function valid(p,q,w,side){const enemy=side===w.a?w.b:w.a;for(const t of [.1,.25,.5,.75,1]){const c=rawControl(lerp(p,q,t));if(c!==enemy&&c!==side)return false}return true}
 
- const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){const local=forces?.get(l.id)||{[w.a]:forcesTotal(w,w.a),[w.b]:forcesTotal(w,w.b)};
+ const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){const nominal=forces?.get(l.id)||{[w.a]:forcesTotal(w,w.a),[w.b]:forcesTotal(w,w.b)},local={[w.a]:effectiveForce(w,w.a,nominal[w.a]),[w.b]:effectiveForce(w,w.b,nominal[w.b])};
   const old=l.p,next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6,active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled');const autoA=w.auto[w.a]&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&country(w.b)?.mode!=='정지',pa=forcePower(w,w.a,local[w.a]),pb=forcePower(w,w.b,local[w.b]),today=day(),chance=pa+pb?clamp(pa/(pa+pb),.12,.88):.5,autoSide=hash(w.id+l.id+today)<chance?w.a:w.b,canAuto=autoSide===w.a?autoA&&pa>0:autoB&&pb>0;if(!active.length&&!canAuto)return 0;
   // Nested radial sweep for star-shaped closed pockets. No crossed normal strips.
-  if(batch&&closed&&!active.length&&canAuto&&local[autoSide].inf+local[autoSide].armor>0){
+  if(batch&&closed&&!active.length&&canAuto&&local[autoSide].inf+local[autoSide].armor+local[autoSide].mech>0){
    const ring=l.boundary?.length>=4?l.boundary:old,unique=ring.slice(0,-1);
    const center=unique.reduce((v,p)=>[v[0]+p[0]/unique.length,v[1]+p[1]/unique.length],[0,0]);let pos=false,neg=false,radius=0;
    for(let i=0;i<unique.length;i++){const a=unique[i],b=unique[(i+1)%unique.length],v=(b[0]-a[0])*(center[1]-a[1])-(b[1]-a[1])*(center[0]-a[0]);if(v>1e-9)pos=true;else if(v<-1e-9)neg=true;radius=Math.max(radius,dist(a,center))}
-   if(unique.length>=3&&!(pos&&neg)&&radius>1e-8){const inside=areaRing(ring)>0?w.a:w.b,expands=autoSide===inside,step=.009*(1+.35*local[autoSide].armor/Math.max(1,local[autoSide].inf+local[autoSide].armor)),scale=expands?1+step/Math.max(radius,.0001):Math.max(0,1-step/Math.max(radius,.0001)),transform=p=>[center[0]+(p[0]-center[0])*scale,center[1]+(p[1]-center[1])*scale];
+   if(unique.length>=3&&!(pos&&neg)&&radius>1e-8){const inside=areaRing(ring)>0?w.a:w.b,expands=autoSide===inside,step=.009*(1+.35*local[autoSide].armor/Math.max(1,local[autoSide].inf+local[autoSide].armor+local[autoSide].mech)),scale=expands?1+step/Math.max(radius,.0001):Math.max(0,1-step/Math.max(radius,.0001)),transform=p=>[center[0]+(p[0]-center[0])*scale,center[1]+(p[1]-center[1])*scale];
     const target=ring.map(transform);if(ring.every((p,i)=>valid(p,target[i],w,autoSide))){const outer=expands?target:ring,inner=expands?ring:target,poly=scale>1e-5?[outer,inner]:[outer];batch.groups[autoSide].push([poly]);batch.moves.push({l,next:old.map(transform),active,movement:old.length,animFrom:ring,animTo:target});return old.length}
    }
   }
@@ -7906,8 +7926,8 @@ const clip=vectorClip;
    const p=old[i],span=Math.min(4,Math.max(1,Math.floor((old.length-1)/5))),left=closed?(i-span+old.length-1)%(old.length-1):Math.max(0,i-span),right=closed?(i+span)%(old.length-1):Math.min(old.length-1,i+span),v=normal(old[left],old[right]);if(closed&&i===old.length-1)continue;
    const order=active.find(o=>i>=o.first&&i<=o.last);
    let side,goal,step;
-   if(order){side=order.side;if(!w.auto[side]||country(side)?.mode==='정지'||local[side].inf+local[side].armor===0)continue;goal=order.targets[i-order.first];const d=dist(p,goal);if(order.status==='reached'||d<1e-6)continue;step=Math.min(d,.040*(1+.25*local[side].armor/Math.max(1,local[side].inf+local[side].armor)));if(hash(w.id+oGroup(order)+day())>.88)continue;goal=lerp(p,goal,step/d)}
-   else{side=autoSide;if(!canAuto||local[side].inf+local[side].armor===0)continue;const f=local[side],mobility=1+.35*f.armor/Math.max(1,f.inf+f.armor);step=(.007+.005*(.5+.5*Math.sin(i*.22+day()*.17)))*mobility;const sign=side===w.a?-1:1;goal=[p[0]+v[0]*step*sign,p[1]+v[1]*step*sign]}
+   if(order){side=order.side;if(!w.auto[side]||country(side)?.mode==='정지'||local[side].inf+local[side].armor+local[side].mech===0)continue;goal=order.targets[i-order.first];const d=dist(p,goal);if(order.status==='reached'||d<1e-6)continue;step=Math.min(d,.040*(1+.25*local[side].armor/Math.max(1,local[side].inf+local[side].armor+local[side].mech)));if(hash(w.id+oGroup(order)+day())>.88)continue;goal=lerp(p,goal,step/d)}
+   else{side=autoSide;if(!canAuto||local[side].inf+local[side].armor+local[side].mech===0)continue;const f=local[side],mobility=1+.35*f.armor/Math.max(1,f.inf+f.armor+(f.mech||0));step=(.007+.005*(.5+.5*Math.sin(i*.22+day()*.17)))*mobility;const sign=side===w.a?-1:1;goal=[p[0]+v[0]*step*sign,p[1]+v[1]*step*sign]}
    if(valid(p,goal,w,side)){next[i]=goal;moved[i]=side===w.a?1:-1}
   }
   if(closed){next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}
@@ -7954,7 +7974,7 @@ const clip=vectorClip;
    return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
- const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);delete w.geometryError;w.stats={front:lines.length,changes:0};const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
+ const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);personnelDay(w,lines);delete w.geometryError;w.stats={front:lines.length,changes:0};if(!w.auto[w.a]&&!w.auto[w.b])continue;const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
 const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:0,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
 let epoch=-1,turnMotion=[];
