@@ -8307,8 +8307,8 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   if(!frontLabelCache||frontLabelCache.world!==S||frontLabelCache.key!==key||now-frontLabelCache.at>500)frontLabelCache={world:S,key,at:now,...buildFrontDisplay()};
   const drawn=[];for(const b of frontLabelCache.labels){let {x,y}=b;const col=color(b.side);
    if(drawn.some(p=>Math.abs(p.x-x)<105&&Math.abs(p.y-y)<37)){const alt=y+40<=H-25?y+40:y-40;if(alt<25||drawn.some(p=>Math.abs(p.x-x)<105&&Math.abs(p.y-alt)<37))continue;y=alt}drawn.push({x,y});
-   ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.strokeStyle='#203034';ctx.lineWidth=2.5;ctx.font='750 11px system-ui';const label=num(b.active);ctx.strokeText(label,x,y);ctx.fillStyle='#fff9e6';ctx.fillText(label,x,y);
-   ctx.font='bold 8px system-ui';ctx.lineWidth=2;const change='−'+num(b.lost)+'  +'+num(b.replaced);ctx.strokeText(change,x,y+10);ctx.fillStyle='#f1d3bf';ctx.fillText(change,x,y+10);
+   ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.strokeStyle='#203034';ctx.lineWidth=2.5;ctx.font='750 11px system-ui';const label=num(b.national);ctx.strokeText(label,x,y);ctx.fillStyle='#fff9e6';ctx.fillText(label,x,y);
+   ctx.font='bold 8px system-ui';ctx.lineWidth=2;const change='−'+num(b.lost)+'  +'+num(b.replaced);ctx.strokeText(change,x,y+10);ctx.fillStyle='#f1d3bf';ctx.fillText(change,x,y+10);if(b.national!==b.active){const detail='전선 '+num(b.active);ctx.strokeText(detail,x,y+20);ctx.fillStyle='#e3e4d6';ctx.fillText(detail,x,y+20)}
    ctx.fillStyle=col;ctx.fillRect(x-13,y-8,26,1)
   }
  }
@@ -8333,7 +8333,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   const e=document.createElement('div');e.className='section war-command';e.innerHTML=h;$('info').prepend(e);
   bind('declare-war',declare);bind('declare-search',declareList);bind('major-offensive',operation);
   change('war-select',v=>{selectedWar=v;refresh()});
-  if(w){for(const [prefix,side] of [['force-own-',actor],['force-enemy-',w.a===actor?w.b:w.a]])for(const [key] of forceTypes)change(prefix+key,v=>{snapshot();w.forces[side][key]=clamp(Math.floor(Number(v)||0),0,AUTO_COMPANY_LIMIT);syncAutoCompanies(w);for(const s of [w.a,w.b])personnelSync(w,s);updateCompanyStrength(w);refresh()});for(const [id,side] of [['war-power',actor],['war-enemy-power',w.a===actor?w.b:w.a]])change(id,v=>{snapshot();w.power[side]=clamp(Number(v)||100,1,1000);refresh()});
+  if(w){for(const [prefix,side] of [['force-own-',actor],['force-enemy-',w.a===actor?w.b:w.a]])for(const [key] of forceTypes)change(prefix+key,v=>{snapshot();w.forces[side][key]=clamp(Math.floor(Number(v)||0),0,AUTO_COMPANY_LIMIT);syncAutoCompanies(w);for(const s of [w.a,w.b])personnelSync(w,s);updateCompanyStrength(w);frontLabelCache=null;refresh()});for(const [id,side] of [['war-power',actor],['war-enemy-power',w.a===actor?w.b:w.a]])change(id,v=>{snapshot();w.power[side]=clamp(Number(v)||100,1,1000);refresh()});
    
    bind('war-auto',()=>{if(!w.active)return;snapshot();w.auto[actor]=!w.auto[actor];refresh()});
    bind('war-peace',()=>{if(!w.active||!confirm('현재 실효 지배 상태에서 휴전할까요?'))return;snapshot();w.active=false;w.orders=[];assignCompanies();log('휴전',name(w.a)+' / '+name(w.b),'전쟁');refresh()});
