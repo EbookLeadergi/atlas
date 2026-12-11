@@ -7878,11 +7878,11 @@ const clip=vectorClip;
  // Persistent fictional roster; no real military installation data is used.
  function releaseGameCompany(g){
   g.autoWar=null;g.war=null;g.line=null;g.autoFollow=false;g.reserveHold=true;g.order=null;
-  g.standing=true;g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;
+  g.standing=true;g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;delete g.routeAttempt;
  }
  function takeGameCompany(g,w){
   g.autoWar=w.id;g.war=w.id;g.autoFollow=true;g.reserveHold=false;g.unplaced=false;
-  g.transferPending=true;g.status='집결 수송 대기';g.transferProgress=0;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;return g
+  g.transferPending=true;g.status='집결 수송 대기';g.transferProgress=0;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
  }
  function gameStance(w){
   w.stance??={};
@@ -7902,7 +7902,7 @@ const clip=vectorClip;
    if(initial||old==null||old===now||!now||!pair(w,old,now))continue;
    const event={id:c.id,name:c.name,from:old,to:now,day:S.time};w.cityEvents.unshift(event);
    if(w.cityEvents.length>30)w.cityEvents.pop();
-   w.cityStores??={};w.cityStores[old+'/'+c.name+'/'+c.p.join(',')]=0;
+   w.cityStores??={};for(const k of Object.keys(w.cityStores))if(k.startsWith(old+'/'+c.name+'/'))w.cityStores[k]=0;
    log('게임 도시 함락',c.name+' · '+name(old)+' → '+name(now),'전쟁');
   }
  }
@@ -8019,7 +8019,7 @@ const clip=vectorClip;
    const goal=g.autoTarget,stamp=S.occ.length+'/'+S.claims.length;
    if(g.assemblyCheck!==stamp){g.assemblyCheck=stamp;delete g.assemblyRoute;g.transferProgress=0}
    if(!g.assemblyRoute){
-    if(g.routeAttempt===stamp+'/'+S.time)continue;g.routeAttempt=stamp+'/'+S.time;
+    if(g.routeAttempt===stamp+'/'+goal.map(x=>x.toFixed(2)).join(','))continue;g.routeAttempt=stamp+'/'+goal.map(x=>x.toFixed(2)).join(',');
     const route=gameDomesticRoute(g.owner,g.p,goal);
     if(!route){g.status='가상 도로 연결 대기';continue}
     g.assemblyRoute=route.length>1?route:[g.p.slice(),goal.slice()];
@@ -8033,10 +8033,10 @@ const clip=vectorClip;
  function mobilizationDay(w,lines){
   const m=w.mobilization;if(!m||m.phase!=='assembly')return false;
   if(!lines.length){w.stats={front:0,changes:0,losses:0};return true}
-  if(m.day>=m.duration){m.phase='combat';log('집결 완료',name(w.a)+' / '+name(w.b)+' · 전쟁 진행 시작','전쟁');return false}
+  if(m.day>=m.duration){m.phase='combat';log('초기 집결 기간 종료',name(w.a)+' / '+name(w.b)+' · 도착 부대부터 전쟁 진행','전쟁');return false}
   m.day++;
   for(const side of [w.a,w.b])w.forces[side]=mobilizedForces(m.targets[side],m.day);
-  syncAutoCompanies(w,false);updateRoadAssembly(w);
+  syncAutoCompanies(w,false);updateRoadAssembly(w);supplyTick(w);
   for(const side of [w.a,w.b]){const rows=personnelSync(w,side);for(const r of Object.values(rows)){r.reserve=Math.max(r.reserve,Math.floor(r.cap*(m.reserveRatio?.[side]??.5)));r.dailyLost=0;r.dailyReplaced=0}}
   updateCompanyStrength(w);w.stats={front:lines.length,changes:0,losses:0};return true
  }
@@ -8160,7 +8160,7 @@ const clip=vectorClip;
  function gameCombatModifiers(v,attacker){
   const t=v.terrain||{},defender=attacker===1?-1:1,attack=(attacker===1?v.a:v.b)*(1+Math.min(.5,(attacker===1?v.fireA:v.fireB)||0)+Math.min(.08,((attacker===1?v.scoutA:v.scoutB)||0)*.02)),defense=(attacker===1?v.b:v.a)+((attacker===1?v.guardB:v.guardA)||0)*.35;
   const isolated=v.pocketSide===defender,attackIsolated=v.pocketSide===attacker;
-  let defenseBonus=1.12,move=1;
+  let defenseBonus=1.12,move=1;defenseBonus*=1+Math.min(.18,.03*Math.min((attacker===1?v.antiB:v.antiA)||0,(attacker===1?v.armorA:v.armorB)||0));
   if(t.river){defenseBonus*=1.35;move*=.65}
   if(t.mountain){defenseBonus*=1.4;move*=.6}
   if(t.city){defenseBonus*=1.55;move*=.5}
@@ -8174,7 +8174,7 @@ const clip=vectorClip;
  function sectorModel(w,l){
   const line=l.p,len=Math.max(.001,lineLength(line)),count=clamp(Math.ceil(len/.24),1,100),closed=!!l.closed;
   const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count));
-  const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
+  const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),anti=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
   for(const g of S.companyGroups){
    if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
    const active=g.active??personnelSize[g.type];if(active<=0||g.order?.kind==='landing'&&!rawControl(g.p))continue;
@@ -8182,28 +8182,28 @@ const clip=vectorClip;
    let idx=0,best=Infinity;for(let j=0;j<count;j++){const d=dist(anchor,centers[j]);if(d<best){idx=j;best=d}}
    const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
    const strength=active/personnelSize[g.type]*(.35+.65*(g.supply??1)),factor=clamp(1-best/(reach*2),.5,1);
-   if(role==='guard'||role==='reserve'){guards[idx][g.owner]+=strength*factor*branchProfile[g.type].power;continue}
+   if(role==='guard'||role==='reserve'){guards[idx][g.owner]+=strength*factor*branchProfile[g.type].power;if(g.type==='td'||g.type==='at')anti[idx][g.owner]+=strength*factor;continue}
    if(role==='fire'){if(g.fireDay===S.time)fires[idx][g.owner]+=strength*factor*branchProfile[g.type].power;continue}
    cells[idx][g.owner][g.type]+=strength*factor;
   }
   const values=cells.map((_,i)=>{
-   const f={[w.a]:emptyForce(),[w.b]:emptyForce()},def={[w.a]:0,[w.b]:0},fire={[w.a]:0,[w.b]:0};
+   const f={[w.a]:emptyForce(),[w.b]:emptyForce()},def={[w.a]:0,[w.b]:0},counter={[w.a]:0,[w.b]:0},fire={[w.a]:0,[w.b]:0};
    for(let j=-1;j<=1;j++){
     let k=i+j;if(closed)k=(k+count)%count;else if(k<0||k>=count)continue;
     const weight=j===0?1:.42;
-    for(const side of [w.a,w.b]){for(const [type] of forceTypes)f[side][type]+=cells[k][side][type]*weight;def[side]+=guards[k][side]*weight;fire[side]+=fires[k][side]*weight}
+    for(const side of [w.a,w.b]){for(const [type] of forceTypes)f[side][type]+=cells[k][side][type]*weight;def[side]+=guards[k][side]*weight;counter[side]+=anti[k][side]*weight;fire[side]+=fires[k][side]*weight}
    }
    const a=forcePower(w,w.a,f[w.a]),b=forcePower(w,w.b,f[w.b]);
    // A small persistent fictional sector resistance modifier, not day-by-day random winner selection.
    const p=centers[i],bias=.12*Math.sin(p[0]*1.6+p[1]*1.1)+.07*Math.sin(p[1]*3.3-p[0]*.9);
    const ratio=(a-b)/Math.max(.001,a+b),pressure=clamp(ratio+bias*(1-Math.abs(ratio)),-1,1);
-   const terrain=gameTerrain(p),cityKey=terrain.city?.id,side=gamePocketSide(w,l);return {a,b,pressure,guardA:def[w.a],guardB:def[w.b],fireA:fire[w.a],fireB:fire[w.b],scoutA:f[w.a].recon,scoutB:f[w.b].recon,terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:side===w.a?1:side===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(f[w.a]),frontB:frontlineCount(f[w.b]),mobA:mobility(f[w.a]),mobB:mobility(f[w.b]),specialA:f[w.a].mountain/Math.max(1,frontlineCount(f[w.a])),specialB:f[w.b].mountain/Math.max(1,frontlineCount(f[w.b]))}
+   const terrain=gameTerrain(p),cityKey=terrain.city?.id,side=gamePocketSide(w,l);return {a,b,pressure,guardA:def[w.a],guardB:def[w.b],fireA:fire[w.a],fireB:fire[w.b],scoutA:f[w.a].recon,scoutB:f[w.b].recon,antiA:counter[w.a],antiB:counter[w.b],armorA:f[w.a].lt+f[w.a].armor+f[w.a].ht,armorB:f[w.b].lt+f[w.b].armor+f[w.b].ht,withdrawA:w.stance?.[w.a]==='withdraw',withdrawB:w.stance?.[w.b]==='withdraw',terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:side===w.a?1:side===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(f[w.a]),frontB:frontlineCount(f[w.b]),mobA:mobility(f[w.a]),mobB:mobility(f[w.b]),specialA:f[w.a].mountain/Math.max(1,frontlineCount(f[w.a])),specialB:f[w.b].mountain/Math.max(1,frontlineCount(f[w.b]))}
   });
   return {count,len,closed,values,at(t){
    const x=clamp(t,0,1)*count-.5,i=Math.floor(x),r=x-i;
    const get=k=>values[closed?(k+count)%count:clamp(k,0,count-1)];
    const a=get(i),b=get(i+1),mix=k=>a[k]*(1-r)+b[k]*r;
-   const near=r<.5?a:b;return {...near,a:mix('a'),b:mix('b'),pressure:mix('pressure'),guardA:mix('guardA'),guardB:mix('guardB'),fireA:mix('fireA'),fireB:mix('fireB'),scoutA:mix('scoutA'),scoutB:mix('scoutB'),frontA:mix('frontA'),frontB:mix('frontB'),mobA:mix('mobA'),mobB:mix('mobB'),specialA:mix('specialA'),specialB:mix('specialB')}
+   const near=r<.5?a:b;return {...near,a:mix('a'),b:mix('b'),pressure:mix('pressure'),guardA:mix('guardA'),guardB:mix('guardB'),fireA:mix('fireA'),fireB:mix('fireB'),scoutA:mix('scoutA'),scoutB:mix('scoutB'),antiA:mix('antiA'),antiB:mix('antiB'),armorA:mix('armorA'),armorB:mix('armorB'),frontA:mix('frontA'),frontB:mix('frontB'),mobA:mix('mobA'),mobB:mix('mobB'),specialA:mix('specialA'),specialB:mix('specialB')}
   }}
  }
 
@@ -8342,7 +8342,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
    if(!e.p.every(allowed)||!e.p.slice(1).every((p,i)=>gameDomesticSegment(owner,e.p[i],p)))continue;
    edges.push(e);for(const [a,b] of [[e.a,e.b],[e.b,e.a]]){let row=adj.get(a);if(!row)adj.set(a,row=[]);row.push({to:b,e})}
   }
-  const connected=new Set(),queue=[],root=hubs[0];if(root&&allowed(root.p)){connected.add(root.i);queue.push(root.i)}
+  const connected=new Set(),queue=[],roots=hubs.filter(n=>!n.virtual&&adj.has(n.i)&&allowed(n.p)),root=roots[0]||hubs.find(n=>adj.has(n.i)&&allowed(n.p));for(const n of roots.length?roots:root?[root]:[]){connected.add(n.i);queue.push(n.i)}
   for(let i=0;i<queue.length;i++)for(const v of adj.get(queue[i])||[])if(!connected.has(v.to)){connected.add(v.to);queue.push(v.to)}
   const result={net,adj,edges,connected,hubs,root,paths:new Map()};transportCache.owners.set(owner,result);return result
  }
@@ -8362,7 +8362,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  }
  function gameDomesticRoute(owner,from,to){
   if(!gameDomesticPoint(owner,from)||!gameDomesticPoint(owner,to))return null;
-  const s=transportStatus(owner),a=gameNearestNode(s,from),b=gameNearestNode(s,to);if(!a||!b)return null;
+  const s=transportStatus(owner),a=gameNearestNode(s,from,.5),b=gameNearestNode(s,to,.5);if(!a||!b)return null;
   const path=gameGraphPath(s,a,b);if(!path)return null;
   const route=[from,...path,to];return route.filter((p,i)=>!i||dist(p,route[i-1])>1e-6)
  }
@@ -8371,7 +8371,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   for(const side of [w.a,w.b]){
    const s=transportStatus(side),units=S.companyGroups.filter(g=>g.owner===side&&(g.war===w.id||g.autoWar===w.id)&&!g.eliminated&&!g.unplaced&&g.active>0);
    const cityUsers=new Map(),pending=[];let supplied=0,cut=0,total=0,stocked=0,weighted=0;
-   // The game uses one abstract network source per owner; small local delivery radius is a game rule.
+   // Fictional city depots feed the local connected game-road components.
    for(const g of units){
     const best=gameNearestNode(s,g.p,1.2),d=best?dist(best.p,g.p):Infinity;
     let access=!g.isolated&&!!best&&d<=1.2&&s.connected.has(best.i);
