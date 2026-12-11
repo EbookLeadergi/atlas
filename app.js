@@ -8348,7 +8348,7 @@ return (function wrapper(L){
  // Seed small, fictional peacetime formations once per scenario country.
  function seedGameStandingArmy(){
   S.standingSeeded??={};S.standingStock??={};S.standingPlaces??={};S.standingStockVersion??={};
-  const todo=S.countries.filter(c=>!S.standingSeeded[c.id]||!S.standingStockVersion[c.id]);if(!todo.length)return;
+  const todo=S.countries.filter(c=>!S.standingSeeded[c.id]||S.standingStockVersion[c.id]!==2);if(!todo.length)return;
   const cities=new Map();for(const c of S.cities||[]){const owner=rawControl(c.p);if(!owner)continue;let row=cities.get(owner);if(!row)cities.set(owner,row=[]);row.push(c.p)}
   const migrated=[];for(const c of todo){
    const id=c.id,places=[],seen=new Set();
@@ -8357,7 +8357,7 @@ return (function wrapper(L){
    const regions=G.countries.filter(g=>S.base[g.id]===id);
    for(const g of regions){if(g.center)add(g.center,'가상 기지');const poly=g.polys?.[0]?.[0];if(poly?.length&&g.center)for(let j=0;j<6;j++){const p=poly[Math.floor(j*(poly.length-1)/6)];add(lerp(p,g.center,.28),'국경 지역 주둔')}}
    for(const claim of S.claims.filter(o=>o.owner===id)){const ring=claim.polys?.[0]?.[0];if(!ring?.length)continue;const b=bounds(ring),mid=[(b[0]+b[2])/2,(b[1]+b[3])/2];add(mid,'가상 기지');for(let j=0;j<4;j++)add(lerp(ring[Math.floor(j*(ring.length-1)/4)],mid,.3),'국경 지역 주둔')}
-   if(!places.length){S.standingSeeded[id]=1;S.standingStockVersion[id]=1;S.standingStock[id]=emptyForce();continue}
+   if(!places.length){S.standingSeeded[id]=1;S.standingStockVersion[id]=2;S.standingStock[id]=emptyForce();continue}
    S.standingPlaces[id]=places.map(v=>v.p);const wasSeeded=!!S.standingSeeded[id];
    const existing=S.companyGroups.filter(g=>g.owner===id&&!g.eliminated).length;
    const n=wasSeeded?0:Math.max(0,clamp(Math.round(Math.sqrt(nationalArmyCount(id))*1.5),8,72)-existing),counts=armyPreset(n);let seq=0;
@@ -8367,19 +8367,20 @@ return (function wrapper(L){
    }
    const nominal=armyPreset(nationalArmyCount(id)),accounted=emptyForce();
    for(const g of S.companyGroups)if(g.owner===id&&accounted[g.type]!==undefined)accounted[g.type]+=g.count||1;
-   S.standingStock[id]=Object.fromEntries(forceTypes.map(([k])=>[k,Math.max(0,nominal[k]-accounted[k])]));
-   S.standingSeeded[id]=1;S.standingStockVersion[id]=1;if(wasSeeded)migrated.push(id);
+   const oldStock=S.standingStock[id]||emptyForce();
+   S.standingStock[id]=Object.fromEntries(forceTypes.map(([k])=>[k,Math.max(oldStock[k]||0,nominal[k]-accounted[k],0)]));
+   S.standingSeeded[id]=1;S.standingStockVersion[id]=2;if(wasSeeded)migrated.push(id);
   }
-  for(const id of migrated)if(S.wars.some(w=>w.active&&w.rosterLimited&&countriesOf(w).includes(id)))rebalanceGameNation(id)
+  for(const id of migrated)if(S.wars.some(w=>w.active&&w.rosterLimited&&countriesOf(w).includes(id)))rebalanceGameNation(id,true)
  }
- function rebalanceGameNation(id){
+ function rebalanceGameNation(id,repair=false){
   const wars=S.wars.filter(w=>w.active&&pair(w,id,w.a===id?w.b:w.a));
   if(!wars.length)return;
   const pool={...emptyForce(),...S.standingStock?.[id]};for(const g of S.companyGroups)if(g.owner===id&&!g.eliminated&&g.active>0&&(g.standing||g.autoWar))pool[g.type]++;
   for(const w of wars)w.rosterLimited=true;
   for(const [k] of forceTypes){
-   const deploy=Math.floor(pool[k]*(wars.length>1?.9:.8)),each=Math.floor(deploy/wars.length),rem=deploy%wars.length;
-   for(let i=0;i<wars.length;i++){const w=wars[i],n=each+(i<rem?1:0);
+   const fraction=wars.some(w=>w.b===id)?1:.82,deploy=Math.round(pool[k]*fraction),each=Math.floor(deploy/wars.length),rem=deploy%wars.length;
+   for(let i=0;i<wars.length;i++){const w=wars[i],prior=(w.mobilization?.phase==='assembly'?w.mobilization.targets[id]:w.forces[id])[k]||0,n=repair?Math.max(prior,each+(i<rem?1:0)):each+(i<rem?1:0);
     if(w.mobilization?.phase==='assembly'){w.mobilization.targets[id][k]=n;w.forces[id][k]=mobilizedForces(w.mobilization.targets[id],w.mobilization.day)[k]}
     else w.forces[id][k]=n;
    }
@@ -8779,7 +8780,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  function countryPersonnel(){
   const out=new Map(),assigned=new Set(),get=id=>{if(!out.has(id))out.set(id,{active:0,lost:0,replaced:0});return out.get(id)};
   for(const w of S.wars||[]){if(!w.active)continue;assigned.add(w.id);for(const side of [w.a,w.b]){const t=get(side),rows=personnelSync(w,side);for(const r of Object.values(rows)){t.active+=r.active;t.lost+=r.dailyLost;t.replaced+=r.dailyReplaced}}}
-  for(const g of S.companyGroups||[])if(!assigned.has(g.war)&&!assigned.has(g.autoWar))get(g.owner).active+=g.active??g.count*(personnelSize[g.type]||0);
+  for(const g of S.companyGroups||[])if(!g.eliminated&&!g.surrendered&&!assigned.has(g.war)&&!assigned.has(g.autoWar))get(g.owner).active+=g.active??g.count*(personnelSize[g.type]||0);
   for(const [id,stock] of Object.entries(S.standingStock||{})){const t=get(id);for(const [k] of forceTypes)t.active+=(stock[k]||0)*personnelSize[k]}
   for(const u of S.units||[])get(u.owner).active+=Math.max(0,(u.battalions||0)*(u.size||0));return out
  }
@@ -9173,7 +9174,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=6.19.3');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=6.19.4');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;if(window.atlasNavigating){setTimeout(apply,80);return}const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(window.atlasAnimation?.active())window.atlasAnimation.finish(false);if(job.automatic)clockCommit(clockNow);
 queuedResult=null;inFlight=null;busy(false);const motionNeeded=!window.atlasNavigating&&!!(m.occDelta||m.motion?.length||S.companyGroups?.some((g,i)=>{const p=m.state.companyGroups?.[i];return !p||p.id!==g.id||dist(p.p,g.p)>1e-8}));const old=motionNeeded?window.atlasAnimation?.prepare():null;const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>(atlasLowMemory()?3:12))history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);window.atlasEconomyDay?.();workerEpoch=epoch;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!window.atlasNavigating&&!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const duration=job.automatic&&atlasClock.rate?Math.max(40,atlasClock.next-performance.now()):360;window.atlasAnimation?window.atlasAnimation.begin(old,m,duration):draw()
