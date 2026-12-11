@@ -7965,16 +7965,15 @@ const clip=vectorClip;
    if(g.autoWar!==w.id||g.unplaced||g.eliminated)continue;
    const goal=g.autoTarget||g.p;
    if(!g.assemblyRoute){
-    const s=transportStatus(g.owner);let end=null,near=.22;
-    for(const n of s.hubs){const dd=dist(n.p,goal);if(dd<near&&s.adj.has(n.i)&&gameDomesticSegment(g.owner,n.p,goal)){end=n;near=dd}}
+    const s=transportStatus(g.owner),end=gameNearestNode(s,goal,.22);
     if(!end)continue;
     const links=s.adj.get(end.i)||[];if(!links.length)continue;
     let hash=0;for(const ch of g.id)hash=(Math.imul(hash,31)+ch.charCodeAt(0))>>>0;
     const link=links[hash%links.length],edge=link.e,route=edge.b===end.i?edge.p.slice():edge.p.slice().reverse();
-    g.assemblyRoute=[...route,goal.slice()];g.assemblyStart=Math.max(0,m.day-1);
+    g.assemblyRoute=[...route,goal.slice()];g.assemblyStart=Math.max(0,m.day-1);delete g.assemblyCheck;
    }
    const route=g.assemblyRoute;
-   if(route.some((p,i)=>i&&!gameDomesticSegment(g.owner,route[i-1],p))){delete g.assemblyRoute;delete g.assemblyStart;continue}
+   const stamp=S.occ.length+'/'+S.claims.length;if(g.assemblyCheck!==stamp){g.assemblyCheck=stamp;if(route.some((p,i)=>i&&!gameDomesticSegment(g.owner,route[i-1],p))){delete g.assemblyRoute;delete g.assemblyStart;continue}}
    const t=clamp((m.day-g.assemblyStart)/Math.max(1,m.duration-g.assemblyStart),0,1);
    g.p=sample(route,t).slice();g.status=t>=1?'집결 완료':'가상 도로 집결 중';
   }
@@ -8008,7 +8007,7 @@ const clip=vectorClip;
 
  function assignGroup(g){if(g.reserveHold){g.war=null;g.line=null;return}if(g.autoWar&&g.autoFollow!==false&&!g.order)return;g.war=g.autoWar||null;g.line=null;const n=closestFront(g.owner,g.p,g.autoWar||null);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
  function assignCompanies(){for(const g of S.companyGroups)assignGroup(g)}
- function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='move'&&(!o.transportChecked||o.roadVersion!==2)){const to=o.destination||o.points[o.points.length-1];o.destination=to.slice();if(!gameDomesticPoint(g.owner,g.p)||!gameDomesticPoint(g.owner,to)){g.status='국내 이동만 가능';continue}const route=gameDomesticRoute(g.owner,g.p,to);if(!route){g.status='도로 연결 대기';continue}o.points=route;o.index=0;o.transport=true;o.transportChecked=true;o.roadVersion=2}const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;g.opContact=(o.kind==='operation'||o.kind==='landing')&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?'상륙 완료 · 육상전':'해상 이동'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
+ function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='move'&&(!o.transportChecked||o.roadVersion!==2)){const to=o.destination||o.points[o.points.length-1];o.destination=to.slice();if(!gameDomesticPoint(g.owner,g.p)||!gameDomesticPoint(g.owner,to)){g.status='국내 이동만 가능';continue}const route=gameDomesticRoute(g.owner,g.p,to);if(!route){g.status='도로 연결 대기';continue}o.points=route;o.index=0;o.transport=true;o.transportChecked=true;o.roadVersion=2}if(o.kind==='move'&&o.transport){let remaining=.06*(branchProfile[g.type]?.mob||1),blocked=false;while(remaining>1e-7&&(o.index||0)<o.points.length){const p=o.points[o.index||0],d=dist(g.p,p),q=d<=remaining?p.slice():lerp(g.p,p,remaining/d);if(!gameDomesticSegment(g.owner,g.p,q)){o.transportChecked=false;blocked=true;break}g.p=q;remaining-=Math.min(d,remaining);if(d<=1e-7||dist(g.p,p)<=1e-7)o.index=(o.index||0)+1;else break}if(blocked)g.status='도로 연결 대기';else if((o.index||0)>=o.points.length){g.order=null;g.status='목표 도달'}else g.status='도로 이동 중';continue}const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;g.opContact=(o.kind==='operation'||o.kind==='landing')&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?'상륙 완료 · 육상전':'해상 이동'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
 
  const allocationCache=new WeakMap();
  function resolveCompanyOperations(){const groups=new Map();for(const g of S.companyGroups){if(!g.opContact||!branchProfile[g.type]?.front||g.active===0)continue;const enemy=rawControl(g.p);if(!enemy||enemy===g.owner)continue;const w=S.wars.find(w=>w.active&&pair(w,g.owner,enemy));if(!w||w.mobilization?.phase==='assembly')continue;const k=w.id+'/'+g.owner;let group=groups.get(k);if(!group){group={w,owner:g.owner,enemy,polys:[],positions:[]};groups.set(k,group)}const r=.012,ring=Array.from({length:9},(_,i)=>[g.p[0]+r*Math.cos(i*Math.PI/4),g.p[1]+r*Math.sin(i*Math.PI/4)]);ring[8]=ring[0].slice();group.polys.push([ring]);group.positions.push(g.p)}
@@ -8290,16 +8289,27 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   }
   const connected=new Set(),queue=[],root=hubs[0];if(root&&allowed(root.p)){connected.add(root.i);queue.push(root.i)}
   for(let i=0;i<queue.length;i++)for(const v of adj.get(queue[i])||[])if(!connected.has(v.to)){connected.add(v.to);queue.push(v.to)}
-  const result={net,adj,edges,connected,hubs,root};transportCache.owners.set(owner,result);return result
+  const result={net,adj,edges,connected,hubs,root,paths:new Map()};transportCache.owners.set(owner,result);return result
+ }
+ function gameNearestNode(s,p,limit=Infinity,filter=()=>true){
+  let best=null,d=limit;const candidates=[];
+  for(const n of s.hubs){if(!s.adj.has(n.i)||!filter(n))continue;const dd=dist(n.p,p);if(dd<d)candidates.push({n,dd})}
+  candidates.sort((a,b)=>a.dd-b.dd);
+  for(const {n,dd} of candidates){if(dd>=d)break;if(gameDomesticSegment(n.owner,p,n.p)){best=n;d=dd;break}}
+  return best
+ }
+ function gameGraphPath(s,a,b){
+  const key=a.i+'/'+b.i;if(s.paths.has(key))return s.paths.get(key);
+  const prev=new Map([[a.i,null]]),queue=[a.i];for(let i=0;i<queue.length&&!prev.has(b.i);i++)for(const v of s.adj.get(queue[i])||[])if(!prev.has(v.to)){prev.set(v.to,{from:queue[i],e:v.e});queue.push(v.to)}
+  let route=null;
+  if(prev.has(b.i)){const pieces=[];for(let at=b.i;at!==a.i;){const v=prev.get(at);pieces.push(v.e.a===v.from?v.e.p:v.e.p.slice().reverse());at=v.from}route=[a.p,...pieces.reverse().flatMap(p=>p.slice(1))]}
+  if(s.paths.size>=256)s.paths.delete(s.paths.keys().next().value);s.paths.set(key,route);return route
  }
  function gameDomesticRoute(owner,from,to){
-  const s=transportStatus(owner),near=p=>{let n=null,d=Infinity;for(const x of s.hubs){const dd=dist(x.p,p);if(dd<d&&gameDomesticPoint(owner,x.p)&&gameDomesticSegment(owner,p,x.p)){d=dd;n=x}}return n};
-  if(!gameDomesticPoint(owner,from)||!gameDomesticPoint(owner,to))return null;const a=near(from),b=near(to);if(!a||!b)return null;
-  const prev=new Map([[a.i,null]]),queue=[a.i];for(let i=0;i<queue.length&&!prev.has(b.i);i++)for(const v of s.adj.get(queue[i])||[])if(!prev.has(v.to)){prev.set(v.to,{from:queue[i],e:v.e});queue.push(v.to)}
-  if(!prev.has(b.i))return null;
-  const pieces=[];for(let at=b.i;at!==a.i;){const v=prev.get(at);pieces.push(v.e.a===v.from?v.e.p:v.e.p.slice().reverse());at=v.from}
-  const route=[from,a.p,...pieces.reverse().flatMap(p=>p.slice(1)),to];
-  return route.filter((p,i)=>!i||dist(p,route[i-1])>1e-6)
+  if(!gameDomesticPoint(owner,from)||!gameDomesticPoint(owner,to))return null;
+  const s=transportStatus(owner),a=gameNearestNode(s,from),b=gameNearestNode(s,to);if(!a||!b)return null;
+  const path=gameGraphPath(s,a,b);if(!path)return null;
+  const route=[from,...path,to];return route.filter((p,i)=>!i||dist(p,route[i-1])>1e-6)
  }
  function supplyTick(w){
   w.cityStores??={};w.supplyStats={};
@@ -8308,10 +8318,10 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
    const cityUsers=new Map(),pending=[];let supplied=0,cut=0,total=0,stocked=0,weighted=0;
    // The game uses one abstract network source per owner; small local delivery radius is a game rule.
    for(const g of units){
-    let best=null,d=Infinity;for(const node of s.hubs){const dd=dist(node.p,g.p);if(dd<d&&gameDomesticPoint(side,node.p)){d=dd;best=node}}
-    let access=!g.isolated&&!!best&&d<=1.2&&s.connected.has(best.i)&&gameDomesticSegment(side,best.p,g.p);
+    const best=gameNearestNode(s,g.p,1.2),d=best?dist(best.p,g.p):Infinity;
+    let access=!g.isolated&&!!best&&d<=1.2&&s.connected.has(best.i);
     if(!access&&!g.isolated){for(const e of s.edges){if(!s.connected.has(e.a))continue;const b=e.box;if(g.p[0]<b[0]-.20||g.p[0]>b[2]+.20||g.p[1]<b[1]-.20||g.p[1]>b[3]+.20)continue;if(e.p.slice(1).some((p,i)=>{const a=e.p[i],v=projection(g.p,a,p);return v.d<.20&&gameDomesticSegment(side,lerp(a,p,clamp(v.t,0,1)),g.p)})){access=true;break}}}
-    const city=best&&!best.virtual&&d<.22?best:null;
+    const city=gameNearestNode(s,g.p,.22,n=>!n.virtual);
     if(!access&&city){let a=cityUsers.get(city.i);if(!a)cityUsers.set(city.i,a=[]);a.push(g)}
     pending.push({g,access,city});g.supplyConnected=access;total+=g.active;
    }
