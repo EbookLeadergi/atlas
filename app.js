@@ -8164,7 +8164,7 @@ return (function wrapper(L){
     if(g.isolated&&!owns(g.p,side)){const r=w.personnel?.[side]?.[k],n=Math.min(g.active||0,r?.active||0);if(r){r.active-=n;r.lost+=n;r.dailyLost+=n}g.active=0;g.eliminated=true;g.unplaced=true;g.line=null;g.status='포위 전투 불능';continue}if(g.unplaced||!owns(g.p,side)){g.p=target.slice();g.unplaced=false;g.corrected=true;g.status='아군 영역 재배치';continue}
     if(!move||country(side)?.mode==='정지')continue;
     const delta=dist(g.p,target);
-    if(delta<.004){g.status=duty.layer?duty.layer+'차 방어선 유지':duty.role==='fire'?'포격 지원 대기':roleTitle[duty.role]+' 대기';continue}
+    if(delta<.004){g.status=duty.layer?duty.layer+'차 방어선 유지':duty.role==='fire'?(g.fireDay===S.time?'포격 지원':'포격 지원 대기'):roleTitle[duty.role]+' 대기';continue}
     const step=.042*branchProfile[k].mob,q=delta<=step?target:lerp(g.p,target,step/delta);
     if(friendlySegment(g.p,q,side,owns)){g.p=q.slice();g.status=roleTitle[duty.role]+' 위치 이동'}else g.status='전선 대기';
    }
@@ -8449,7 +8449,7 @@ return (function wrapper(L){
   const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
   for(const g of S.companyGroups){
    if(g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
-   const active=g.active??personnelSize[g.type];if(active<=0)continue;
+   const active=g.active??personnelSize[g.type];if(active<=0||g.order?.kind==='landing'&&!rawControl(g.p))continue;
    const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor?g.frontAnchor:g.p;
    let idx=0,best=Infinity;for(let j=0;j<count;j++){const d=dist(anchor,centers[j]);if(d<best){idx=j;best=d}}
    const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
@@ -8876,12 +8876,37 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   }
  }
 
+ // Lightweight arcade-style firing animation, no ballistic simulation.
+ let fireFxCanvas=null,fireFxRows=[],fireFxFrame=0,fireFxLast=0;
+ function updateFireFx(rows){
+  fireFxRows=rows.slice(0,60);
+  if(!fireFxRows.length||!layers.units){if(fireFxCanvas)fireFxCanvas.style.display='none';return}
+  if(!fireFxCanvas){fireFxCanvas=document.createElement('canvas');fireFxCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';C.parentElement.append(fireFxCanvas)}
+  fireFxCanvas.style.display='block';if(!fireFxFrame)fireFxFrame=requestAnimationFrame(paintFireFx)
+ }
+ function paintFireFx(now){
+  fireFxFrame=0;
+  if(!layers.units||!fireFxRows.length||window.atlasNavigating||!speed){if(fireFxCanvas)fireFxCanvas.style.display='none';return}
+  if(now-fireFxLast>=33){
+   fireFxLast=now;const w=Math.max(1,Math.min(960,W)),h=Math.max(1,Math.round(H*w/W));
+   if(fireFxCanvas.width!==w||fireFxCanvas.height!==h){fireFxCanvas.width=w;fireFxCanvas.height=h}
+   const r=fireFxCanvas.getContext('2d');r.setTransform(w/W,0,0,h/H,0,0);r.clearRect(0,0,W,H);
+   for(const row of fireFxRows){
+    const phase=((now+row.seed*67)%1450)/1450;if(phase>.55)continue;
+    const t=phase/.55,x=row.x,y=row.y,dx=row.dx,dy=row.dy,px=x+dx*t*18,py=y+dy*t*18-7*Math.sin(t*Math.PI);
+    r.globalAlpha=1-t*.6;r.strokeStyle='#f6d089';r.lineWidth=1.4;r.beginPath();r.moveTo(px-dx*3,py-dy*3);r.lineTo(px,py);r.stroke();
+    if(t<.25){r.fillStyle='#ffdc8c';r.beginPath();r.arc(x,y,2.5*(1-t),0,Math.PI*2);r.fill()}
+    if(t>.8){r.globalAlpha=(1-t)*2;r.fillStyle='#e2bb87';r.beginPath();r.arc(x+dx*18,y+dy*18,3+5*t,0,Math.PI*2);r.fill()}
+   }r.globalAlpha=1;
+  }
+  fireFxFrame=requestAnimationFrame(paintFireFx)
+ }
  function drawReserveCompanies(){
-  visibleCompanyHits=[];if(!layers.units)return;const occupied=new Set(),groups=S.companyGroups||[];prepareGameTransit((S.wars||[]).filter(w=>w.active&&w.mobilization?.phase==='assembly'));ctx.save();
+  visibleCompanyHits=[];if(!layers.units){updateFireFx([]);return}const shots=[],occupied=new Set(),groups=S.companyGroups||[];prepareGameTransit((S.wars||[]).filter(w=>w.active&&w.mobilization?.phase==='assembly'));ctx.save();
   // No synthetic or combined counters: a rendered marker always belongs to one entity.
   const grid=view.z<20?10:view.z<65?12:15,limit=W<700?520:1100;
   function show(g,selected){if(g.unplaced||g.eliminated||transitIds.has(g.id)||visibleCompanyHits.length>=limit)return;const p=project(window.atlasUnitPosition?.(g)||g.p),x=p[0],y=p[1];if(x<-12||x>W+12||y<-12||y>H+12)return;const cell=Math.floor(x/grid)+'/'+Math.floor(y/grid);if(occupied.has(cell))return;occupied.add(cell);
-   const cap=personnelSize[g.type]||1;unitIcon(x,y,g.type,color(g.owner),selected,(g.active??cap)/cap);if(g.supplyConnected===false){ctx.fillStyle=(g.supply??1)<.35?'#b34f42':'#e2bc72';ctx.fillRect(x+5,y-5,2,2)}if(g.fireDay===S.time&&(g.role||branchRole[g.type])==='fire'){ctx.strokeStyle='#ffd58d';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.stroke();ctx.fillStyle='#ffe2a6';ctx.fillRect(x-1,y-1,2,2)}visibleCompanyHits.push({id:g.id,owner:g.owner,x,y});
+   const cap=personnelSize[g.type]||1;unitIcon(x,y,g.type,color(g.owner),selected,(g.active??cap)/cap);if(g.supplyConnected===false){ctx.fillStyle=(g.supply??1)<.35?'#b34f42':'#e2bc72';ctx.fillRect(x+5,y-5,2,2)}if(g.fireDay===S.time&&(g.role||branchRole[g.type])==='fire'){ctx.strokeStyle='#ffd58d';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.stroke();ctx.fillStyle='#ffe2a6';ctx.fillRect(x-1,y-1,2,2);if(shots.length<60){const angle=(transitHash(g.id)%16)*Math.PI/8;shots.push({x,y,dx:Math.cos(angle),dy:Math.sin(angle),seed:transitHash(g.id)%31})}}visibleCompanyHits.push({id:g.id,owner:g.owner,x,y});
   }
   // Show the assigned rear defense rows as dashed game-map links.
   if(view.z>=12){
@@ -8892,7 +8917,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   for(const g of groups)if(selectedCompanies.has(g.id))show(g,true);
   for(const g of groups)if(!selectedCompanies.has(g.id))show(g,false);
   if(selectedCompanies.size===1){const g=groups.find(g=>selectedCompanies.has(g.id));if(g?.order)strokeLine([g.p,...g.order.points.slice(g.order.index||0)],'#f8e5a1',1.3,[4,3])}
-  drawFrontPersonnel();ctx.restore()
+  updateFireFx(shots);drawFrontPersonnel();ctx.restore()
  }
  function companyPanel(){const gs=S.companyGroups.filter(g=>g.owner===actor),sel=gs.filter(g=>selectedCompanies.has(g.id)),e=document.createElement('div');e.className='section war-command';e.innerHTML='<h3>독립 중대 / COMPANY COMMAND</h3><div class="statgrid">'+stat('전체 중대',num(gs.reduce((n,g)=>n+g.count,0)))+stat('선택 중대',num(sel.reduce((n,g)=>n+g.count,0)))+'</div><div class="grid">'+button('company-add','＋ 일괄 중대 생성','primary')+button('company-map-add','지도 위치 지정')+button('company-deploy','선택 예비대 투입','primary')+button('company-reserves','예비대 전체 선택')+button('company-select','지도 다중 선택')+button('company-all','전체 선택')+button('company-clear','선택 해제')+button('company-move','이동 명령')+button('company-line','선형 배치')+button('company-op','독립 작전')+button('company-landing','해병 상륙')+button('company-hold','정지')+button('company-auto','자동 전선 복귀')+button('company-remove','선택 해체')+'</div><small>중대는 위치와 명령을 독립 보유합니다. 이동·선형 배치와 별도 작전이 가능하며 근처 전선의 게임 전력에도 반영됩니다. 지도 위의 각 병과 마크는 실제 중대 1개입니다. 겹치는 중대는 확대하면 확인할 수 있습니다.</small>'+gs.slice(0,80).map(g=>'<div class="item" data-company="'+esc(g.id)+'"><b>'+(selectedCompanies.has(g.id)?'✓ ':'')+forceTypes.find(t=>t[0]===g.type)[1]+' · '+esc(g.id)+' </b><small> · '+num(g.active??personnelSize[g.type]??0)+'명 / '+esc(g.status||'대기')+'</small></div>').join('');$('info').prepend(e);bind('company-add',()=>recruitmentDialog());bind('company-map-add',()=>setTool('unit'));bind('company-reserves',()=>{selectedCompanies=new Set(reserveCompanies(actor).map(g=>g.id));renderInfo();draw()});bind('company-deploy',()=>recruitmentDialog(null,true,sel));bind('company-select',()=>setTool('companyselect'));bind('company-all',()=>{selectedCompanies=new Set(gs.map(g=>g.id));renderInfo();draw()});bind('company-clear',()=>{selectedCompanies.clear();renderInfo();draw()});for(const [id,t] of [['company-move','companymove'],['company-line','companyline'],['company-op','companyop']])bind(id,()=>commandCompany(t));bind('company-landing',()=>{if(!sel.length||sel.some(g=>g.type!=='marine'))return toast('해병 중대만 선택하세요.');commandCompany('companyop');landingOrder=true;$('hint').textContent='해병 상륙: 바다를 지나 육지로 이동 경로를 그리세요.'});bind('company-hold',()=>{snapshot();for(const g of sel){g.autoFollow=false;g.order=null;g.status='대기'}refresh()});bind('company-auto',()=>{snapshot();for(const g of sel)if(g.autoWar){g.autoFollow=true;g.order=null;g.status='자동 전선 복귀'}refresh()});bind('company-remove',()=>{snapshot();for(const g of sel)if(g.autoWar){const w=S.wars.find(w=>w.id===g.autoWar);if(w?.forces?.[g.owner])w.forces[g.owner][g.type]=Math.max(0,w.forces[g.owner][g.type]-1)}const ids=new Set(sel.map(g=>g.id));S.companyGroups=S.companyGroups.filter(g=>!ids.has(g.id));selectedCompanies.clear();refresh()});e.querySelectorAll('[data-company]').forEach(b=>b.onclick=()=>{const id=b.dataset.company;if(selectedCompanies.has(id))selectedCompanies.delete(id);else selectedCompanies.add(id);renderInfo();draw()})}
 
@@ -9016,7 +9041,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=6.18.0');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=6.18.1');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;if(window.atlasNavigating){setTimeout(apply,80);return}const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(window.atlasAnimation?.active())window.atlasAnimation.finish(false);if(job.automatic)clockCommit(clockNow);
 queuedResult=null;inFlight=null;busy(false);const motionNeeded=!window.atlasNavigating&&!!(m.occDelta||m.motion?.length||S.companyGroups?.some((g,i)=>{const p=m.state.companyGroups?.[i];return !p||p.id!==g.id||dist(p.p,g.p)>1e-8}));const old=motionNeeded?window.atlasAnimation?.prepare():null;const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>(atlasLowMemory()?3:12))history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);window.atlasEconomyDay?.();workerEpoch=epoch;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!window.atlasNavigating&&!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const duration=job.automatic&&atlasClock.rate?Math.max(40,atlasClock.next-performance.now()):360;window.atlasAnimation?window.atlasAnimation.begin(old,m,duration):draw()
