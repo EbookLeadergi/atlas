@@ -74,7 +74,7 @@
 #map,.maparea{touch-action:none!important;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}html,body{overscroll-behavior:none}#worker-status{font-size:10px;color:#a7c6b6;white-space:nowrap}@media(pointer:coarse){input,select,textarea{font-size:16px!important}}
 @media(pointer:coarse){#worker-status{font-size:9px;max-width:110px;overflow:hidden;text-overflow:ellipsis}.footer{touch-action:pan-y}#maparea .zoom,#maparea .maptop,#maparea #mobile-edit{touch-action:manipulation}}
 #tabs{flex-wrap:wrap}#tabs button{flex:1 0 23%;min-width:0}.force-row b{font-size:12px}.section .item small{display:block;line-height:1.5}.section .item button{margin-top:5px}.section input[type=number]{min-width:0}#hist-country{min-height:190px}#dlgbody select{max-width:100%;margin:4px 0}@media(max-width:950px) and (pointer:coarse),(max-width:670px){#mobile-dock{grid-template-columns:repeat(6,minmax(0,1fr))}#mobile-dock button{min-width:0;font-size:10px}#tabs button{flex:1 0 23%}}
-</style></head><body><header><div class="brand">ATLAS<small>WORLD HISTORY SANDBOX / 06.0.1</small></div><div class="date" id="date"></div><div class="clock" id="clock"><button data-speed="0">Ⅱ</button><button data-speed=".25">¼×</button><button data-speed="1">1×</button><button data-speed="4">4×</button><button data-speed="16">16×</button><button id="step">+1일</button></div><div class="space"></div><span class="status" id="runstatus"></span><button class="mini" id="undo">↶</button><button class="mini" id="save">저장</button><button class="mini" id="export">내보내기</button><button class="mobile mini" id="toggleleft">도구</button><button class="mobile mini" id="toggleright">정보</button></header><main><aside class="panel left" id="left"><div class="section"><h3>SCENARIO / 세계 설정</h3><select id="scenario" style="width:100%"><option value="demo">가상 전황 데모</option><option value="modern">현대 지리 백지도</option><option value="blank">빈 세계</option><option value="1795">1795 폴란드 분할 (개략)</option><option value="1914">1914 유럽 (개략)</option><option value="1939">1939 유럽 (개략)</option><option value="1940">1940 비시 프랑스 (개략)</option></select><div class="row"><button class="fill" id="newworld">새 세계</button><button id="import">불러오기</button></div><small>역사 프리셋은 일부 개략 경계만 제공. 자유 편집·GeoJSON으로 확장.</small></div><div class="section"><h3>MAP / 지도 도구</h3><div class="grid" id="tools"><button data-tool="select" class="active">↖ 선택·이동</button><button data-tool="front">⌁ 공세선</button><button data-tool="retreat">↩ 후퇴선</button><button data-tool="claim">▱ 영토 그리기</button><button data-tool="occupy">▧ 점령지</button><button data-tool="liberate">⚑ 해방</button><button data-tool="unit">＋ 중대 생성</button><button data-tool="city">● 도시 생성</button></div><div class="row"><button id="finish" class="fill primary" disabled>그리기 확정</button><button id="cancel">취소</button></div><div class="field"><label>지도 이동</label><select id="jump"><option value="">지역 선택</option><option value="eu">유럽</option><option value="ea">동아시아</option><option value="kr">한반도</option><option value="world">전 세계</option></select></div></div><div class="section"><h3>LAYER / 표시 설정</h3><div id="layers"></div><div class="field"><label>병력 라벨</label><select id="labels"><option value="people">인원</option><option value="battalions">대대 수</option><option value="loss">손실</option></select></div></div><div class="section"><h3>국가 및 영토 프리셋</h3><div class="field"><label>편집 대상 국가</label><select id="actor"></select></div><div class="row"><button class="fill" id="countrynew">국가 생성</button><button id="allauto">전부 자동</button></div><div class="field"><label>보조 영토 분할 (개략)</label><select id="preset"><option value="">없음</option><option value="prussia">프로이센 / 폴란드</option><option value="vichy">비시 프랑스</option><option value="alt">가상 유럽 분할</option><option value="imported">사용자 GeoJSON</option></select></div><div id="presetlist"></div><button id="geoimport" style="width:100%">GeoJSON 분할 팩 가져오기</button></div></aside><section class="maparea" id="maparea"><canvas id="map"></canvas><div class="maptop"><div class="mapchip" id="hint">지도를 드래그하여 이동 · 휠/핀치 확대</div><div class="space"></div><button class="mini" id="home">⌂</button></div><div class="zoom"><button id="plus">＋</button><button id="minus">−</button></div><div class="legend" id="legend">국가 색상　·　벡터 전선 ━　·　목표 전선 ┄</div><div class="toast" id="toast"></div><div class="mobile-only" id="mobile-edit"><small id="mobile-edit-note"></small><button id="mobile-confirm" class="primary">그리기 확정</button><button id="mobile-cancel">취소</button></div></section><aside class="panel right" id="right"><div class="tabs" id="tabs"><button data-tab="nation" class="active">국가</button><button data-tab="front">전쟁</button><button data-tab="unit">부대</button><button data-tab="battle">전투</button><button data-tab="economy">경제</button><button data-tab="peace">강화</button><button data-tab="log">연대기</button></div><div id="info"></div></aside></main><nav class="mobile-only" id="mobile-dock" aria-label="모바일 게임 메뉴"><button data-mobile="map" class="active"><span>◎</span>지도</button><button data-mobile="tools"><span>▱</span>도구</button><button data-mobile="nation"><span>⚑</span>국가</button><button data-mobile="front"><span>⌁</span>전쟁</button><button data-mobile="unit"><span>▭</span>부대</button><button data-mobile="economy"><span>▥</span>경제</button></nav><footer class="footer"><span>ATLAS • LOCAL SANDBOX / 지도: Natural Earth · Basemap relief & rivers</span><span id="coords"></span></footer><input type="file" id="file" hidden accept=".json,.geojson"><dialog id="dlg"><form method="dialog" id="dlgform"><div id="dlgbody"></div><div class="row"><button value="cancel" class="fill">취소</button><button value="ok" class="primary fill">확정</button></div></form></dialog><script>window.geoParts=[];window.reliefParts=[];</script>
+</style></head><body><header><div class="brand">ATLAS<small>WORLD HISTORY SANDBOX / 06.1.0</small></div><div class="date" id="date"></div><div class="clock" id="clock"><button data-speed="0">Ⅱ</button><button data-speed=".25">¼×</button><button data-speed="1">1×</button><button data-speed="4">4×</button><button data-speed="16">16×</button><button id="step">+1일</button></div><div class="space"></div><span class="status" id="runstatus"></span><button class="mini" id="undo">↶</button><button class="mini" id="save">저장</button><button class="mini" id="export">내보내기</button><button class="mobile mini" id="toggleleft">도구</button><button class="mobile mini" id="toggleright">정보</button></header><main><aside class="panel left" id="left"><div class="section"><h3>SCENARIO / 세계 설정</h3><select id="scenario" style="width:100%"><option value="demo">가상 전황 데모</option><option value="modern">현대 지리 백지도</option><option value="blank">빈 세계</option><option value="1795">1795 폴란드 분할 (개략)</option><option value="1914">1914 유럽 (개략)</option><option value="1939">1939 유럽 (개략)</option><option value="1940">1940 비시 프랑스 (개략)</option></select><div class="row"><button class="fill" id="newworld">새 세계</button><button id="import">불러오기</button></div><small>역사 프리셋은 일부 개략 경계만 제공. 자유 편집·GeoJSON으로 확장.</small></div><div class="section"><h3>MAP / 지도 도구</h3><div class="grid" id="tools"><button data-tool="select" class="active">↖ 선택·이동</button><button data-tool="front">⌁ 공세선</button><button data-tool="retreat">↩ 후퇴선</button><button data-tool="claim">▱ 영토 그리기</button><button data-tool="occupy">▧ 점령지</button><button data-tool="liberate">⚑ 해방</button><button data-tool="unit">＋ 중대 생성</button><button data-tool="city">● 도시 생성</button></div><div class="row"><button id="finish" class="fill primary" disabled>그리기 확정</button><button id="cancel">취소</button></div><div class="field"><label>지도 이동</label><select id="jump"><option value="">지역 선택</option><option value="eu">유럽</option><option value="ea">동아시아</option><option value="kr">한반도</option><option value="world">전 세계</option></select></div></div><div class="section"><h3>LAYER / 표시 설정</h3><div id="layers"></div><div class="field"><label>병력 라벨</label><select id="labels"><option value="people">인원</option><option value="battalions">대대 수</option><option value="loss">손실</option></select></div></div><div class="section"><h3>국가 및 영토 프리셋</h3><div class="field"><label>편집 대상 국가</label><select id="actor"></select></div><div class="row"><button class="fill" id="countrynew">국가 생성</button><button id="allauto">전부 자동</button></div><div class="field"><label>보조 영토 분할 (개략)</label><select id="preset"><option value="">없음</option><option value="prussia">프로이센 / 폴란드</option><option value="vichy">비시 프랑스</option><option value="alt">가상 유럽 분할</option><option value="imported">사용자 GeoJSON</option></select></div><div id="presetlist"></div><button id="geoimport" style="width:100%">GeoJSON 분할 팩 가져오기</button></div></aside><section class="maparea" id="maparea"><canvas id="map"></canvas><div class="maptop"><div class="mapchip" id="hint">지도를 드래그하여 이동 · 휠/핀치 확대</div><div class="space"></div><button class="mini" id="home">⌂</button></div><div class="zoom"><button id="plus">＋</button><button id="minus">−</button></div><div class="legend" id="legend">국가 색상　·　벡터 전선 ━　·　목표 전선 ┄</div><div class="toast" id="toast"></div><div class="mobile-only" id="mobile-edit"><small id="mobile-edit-note"></small><button id="mobile-confirm" class="primary">그리기 확정</button><button id="mobile-cancel">취소</button></div></section><aside class="panel right" id="right"><div class="tabs" id="tabs"><button data-tab="nation" class="active">국가</button><button data-tab="front">전쟁</button><button data-tab="unit">부대</button><button data-tab="battle">전투</button><button data-tab="economy">경제</button><button data-tab="peace">강화</button><button data-tab="log">연대기</button></div><div id="info"></div></aside></main><nav class="mobile-only" id="mobile-dock" aria-label="모바일 게임 메뉴"><button data-mobile="map" class="active"><span>◎</span>지도</button><button data-mobile="tools"><span>▱</span>도구</button><button data-mobile="nation"><span>⚑</span>국가</button><button data-mobile="front"><span>⌁</span>전쟁</button><button data-mobile="unit"><span>▭</span>부대</button><button data-mobile="economy"><span>▥</span>경제</button></nav><footer class="footer"><span>ATLAS • LOCAL SANDBOX / 지도: Natural Earth · Basemap relief & rivers</span><span id="coords"></span></footer><input type="file" id="file" hidden accept=".json,.geojson"><dialog id="dlg"><form method="dialog" id="dlgform"><div id="dlgbody"></div><div class="row"><button value="cancel" class="fill">취소</button><button value="ok" class="primary fill">확정</button></div></form></dialog><script>window.geoParts=[];window.reliefParts=[];</script>
 <script src="assets/geo-00.js"></script>
 <script src="assets/geo-01.js"></script>
 <script src="assets/geo-02.js"></script>
@@ -121,5 +121,113 @@
  // Keep overlays accessible to touch and avoid high-DPI memory pressure on small screens.
  if(mq.matches&&typeof view!=='undefined'&&view.z===19){view.z=12;draw()}
  syncEdit();updateDock();
+})();
+</script>
+<script>
+/* ATLAS 6.1 — freehand map input; geographic game geometry is simplified on release. */
+;(()=>{
+ const canvas=C, area=$('maparea'), closed=new Set(['claim','occupy','liberate','treatyregion']);
+ const route=new Set(['companyline','companymove','companyop']);
+ const curve=new Set(['frontcurve','retreatcurve']);
+ const overlay=document.createElement('canvas');
+ overlay.setAttribute('aria-hidden','true');
+ overlay.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;display:none';
+ area.insertBefore(overlay,canvas.nextSibling);
+ const pen=overlay.getContext('2d');
+ let enabled=true, gesture=null, touches=new Map(), frame=0;
+ const control=document.createElement('button');
+ control.type='button';control.style.cssText='width:100%;margin-top:8px';
+ control.textContent='✎ 입력: 자유 펜 (기본)';$('tools').after(control);
+ const hint=$('hint');
+ const goal=()=>tool==='waroffense'&&hint.textContent.startsWith('3.');
+ const curveDrawing=()=>curve.has(tool)&&!hint.textContent.startsWith('전선 확정됨');
+ const canDraw=()=>enabled&&(closed.has(tool)||route.has(tool)||curveDrawing()||goal());
+ const note=()=>{
+   if(!canDraw())return;
+   if(closed.has(tool))hint.textContent='펜으로 영역의 테두리를 한 번에 그리세요. 손을 떼면 자동으로 닫힙니다. → 확정';
+   else if(curveDrawing())hint.textContent='펜으로 자유곡선 전선을 그리고 확정 → 목표 위치 선택';
+   else if(goal())hint.textContent='3. 펜으로 목표 전선을 그리세요. 필요하면 이어 그리고 확정하세요.';
+   else hint.textContent='펜으로 이동 경로 또는 배치선을 그리세요. → 확정';
+   const m=$('mobile-edit-note');if(m)m.textContent=hint.textContent;
+ };
+ const oldSet=setTool;
+ setTool=function(t){abort();oldSet(t);note()};
+ control.onclick=()=>{abort();enabled=!enabled;control.textContent=enabled?'✎ 입력: 자유 펜 (기본)':'◇ 입력: 점 찍기';if(enabled)note();else if(closed.has(tool)||route.has(tool)||curveDrawing())hint.textContent='지도에서 점을 하나씩 선택한 뒤 확정';else if(goal())hint.textContent='3. 목표 전선의 지점을 순서대로 선택한 뒤 확정'};
+ function stop(e){if(e.cancelable)e.preventDefault();e.stopImmediatePropagation()}
+ function xy(e){const r=canvas.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}
+ function clear(){if(frame)cancelAnimationFrame(frame);frame=0;overlay.style.display='none';pen.clearRect(0,0,overlay.width,overlay.height)}
+ function abort(){gesture=null;touches.clear();clear()}
+ function paint(){
+   frame=0;if(!gesture||gesture.kind!=='ink')return;
+   const pts=gesture.samples;if(!pts.length)return;
+   const rect=canvas.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1),w=Math.max(1,Math.round(rect.width*d)),h=Math.max(1,Math.round(rect.height*d));
+   if(overlay.width!==w||overlay.height!==h){overlay.width=w;overlay.height=h}
+   overlay.style.display='block';pen.setTransform(d,0,0,d,0,0);pen.clearRect(0,0,rect.width,rect.height);
+   pen.beginPath();pen.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)pen.lineTo(...pts[i]);
+   if(closed.has(gesture.tool)&&pts.length>2){pen.closePath();pen.fillStyle='rgba(240,213,127,.20)';pen.fill()}
+   pen.lineCap='round';pen.lineJoin='round';pen.strokeStyle='rgba(22,34,37,.8)';pen.lineWidth=5;pen.stroke();pen.strokeStyle='#ffe8a4';pen.lineWidth=2.3;pen.stroke();
+ }
+ function schedule(){if(!frame)frame=requestAnimationFrame(paint)}
+ function sample(p){const a=gesture.samples;if(!a.length||dist(a[a.length-1],p)>=1.5){a.push(p);if(a.length>8000)gesture.samples=a.filter((_,i)=>i%2===0)}}
+ function segmentDistance(p,a,b){const x=b[0]-a[0],y=b[1]-a[1],d=x*x+y*y,t=d?Math.max(0,Math.min(1,((p[0]-a[0])*x+(p[1]-a[1])*y)/d)):0;return Math.hypot(p[0]-a[0]-t*x,p[1]-a[1]-t*y)}
+ function simplify(a,tol){
+   if(a.length<3)return a.slice();
+   const keep=new Uint8Array(a.length);keep[0]=keep[a.length-1]=1;
+   const stack=[[0,a.length-1]];
+   while(stack.length){const [l,r]=stack.pop();let far=tol,idx=-1;for(let i=l+1;i<r;i++){const d=segmentDistance(a[i],a[l],a[r]);if(d>far){far=d;idx=i}}if(idx>=0){keep[idx]=1;stack.push([l,idx],[idx,r])}}
+   return a.filter((_,i)=>keep[i])
+ }
+ function complete(g){
+   if(tool!==g.tool||!g.samples.length)return;
+   const raw=g.samples, travel=raw.reduce((n,p,i)=>i?n+dist(p,raw[i-1]):n,0);
+   if(travel<5){clickMap(unproject(raw[0]));note();return}
+   let shape=raw.slice(), isClosed=closed.has(tool);
+   if(isClosed&&shape.length>3&&dist(shape[0],shape[shape.length-1])<5)shape.pop();
+   let tol=1.35,out=simplify(shape,tol);while(out.length>160){tol*=1.4;out=simplify(shape,tol)}
+   if(isClosed&&out.length<3){toast('영역을 조금 더 넓게 그려 주세요.');return}
+   if(isClosed){let a=0;for(let i=0;i<out.length;i++){const p=out[i],q=out[(i+1)%out.length];a+=p[0]*q[1]-p[1]*q[0]}if(Math.abs(a)<30){toast('면적이 너무 작거나 경계가 겹칩니다.');return}}
+   const geo=out.map(p=>unproject(p));
+   if(goal()){
+     // Preserve the existing war editor's validation and private goal state.
+     const render=draw;draw=()=>{};try{for(const p of geo)clickMap(p)}finally{draw=render}
+   }else{
+     // One stroke replaces the previous draft; no world state is changed until Confirm.
+     points=geo;$('finish').disabled=points.length<(isClosed?3:tool==='companymove'||tool==='companyop'?1:2);
+   }
+   draw();note();
+ }
+ function beginPinch(){clear();const a=[...touches.values()];gesture={kind:'pinch',mid:lerp(a[0],a[1],.5),distance:dist(a[0],a[1])}}
+ canvas.addEventListener('pointerdown',e=>{
+   if(!canDraw()&&!gesture)return;
+   if(e.button!==0&&e.button!==2)return;
+   stop(e);canvas.setPointerCapture(e.pointerId);const p=xy(e);touches.set(e.pointerId,p);
+   if(touches.size>=2){beginPinch();return}
+   if(e.button===2){gesture={kind:'pan',last:p};return}
+   gesture={kind:'ink',tool,samples:[p],id:e.pointerId};schedule();
+ },true);
+ canvas.addEventListener('pointermove',e=>{
+   if(!gesture||!touches.has(e.pointerId))return;stop(e);const p=xy(e);touches.set(e.pointerId,p);
+   if(gesture.kind==='pinch'&&touches.size>=2){
+     const a=[...touches.values()],mid=lerp(a[0],a[1],.5),d=dist(a[0],a[1]),anchor=unproject(gesture.mid);
+     view.z=clamp(view.z*d/Math.max(1,gesture.distance),1,550);
+     view.lon=clamp(anchor[0]-(mid[0]-W/2)/view.z,-180,180);view.lat=clamp(anchor[1]+(mid[1]-H/2)/view.z,-85,85);
+     gesture.mid=mid;gesture.distance=d;draw();return;
+   }
+   if(gesture.kind==='pan'){view.lon=clamp(view.lon-(p[0]-gesture.last[0])/view.z,-180,180);view.lat=clamp(view.lat+(p[1]-gesture.last[1])/view.z,-85,85);gesture.last=p;draw();return}
+   if(gesture.kind==='ink'&&gesture.id===e.pointerId){for(const ev of e.getCoalescedEvents?.()||[])sample(xy(ev));sample(p);schedule()}
+ },true);
+ canvas.addEventListener('pointerup',e=>{
+   if(!gesture||!touches.has(e.pointerId))return;stop(e);const g=gesture;
+   if(g.kind==='ink')sample(xy(e));touches.delete(e.pointerId);
+   if(touches.size){gesture={kind:'ignore'};clear();return}
+   gesture=null;clear();if(g.kind==='ink')complete(g);
+ },true);
+ canvas.addEventListener('pointercancel',e=>{if(!gesture||!touches.has(e.pointerId))return;stop(e);abort()},true);
+ canvas.addEventListener('lostpointercapture',e=>{if(touches.has(e.pointerId))abort()});
+ canvas.addEventListener('contextmenu',e=>{if(canDraw())e.preventDefault()});
+ canvas.addEventListener('wheel',e=>{if(gesture?.kind==='ink'){stop(e);abort()}},true);
+ const oldClick=clickMap;clickMap=function(p){oldClick(p);note()};
+ $('finish').addEventListener('click',()=>{if(gesture)abort();note()});
+ window.addEventListener('blur',abort);
 })();
 </script></body></html>
