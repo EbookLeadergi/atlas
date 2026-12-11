@@ -7750,6 +7750,8 @@ const clip=vectorClip;
   S.wars??=[];S.warCells??={};S.companyGroups??=[];for(const g of S.companyGroups)if(!g.independent){g.independent=true;g.p=(g.anchor||g.p).slice();g.war=null;g.line=null;g.order=null;g.status='대기'}
   if(Object.keys(S.warCells).length){const grouped=new Map();for(const [k,v] of Object.entries(S.warCells)){const [x,y]=k.split(',').map(Number),d=.12;if(!grouped.has(v.owner))grouped.set(v.owner,[]);grouped.get(v.owner).push(rect([x*d,y*d,(x+1)*d,(y+1)*d])[0])}for(const [owner,polys] of grouped){let merged=[];try{for(let i=0;i<polys.length;i+=100)merged=union(merged,clip.union(...polys.slice(i,i+100).map(p=>[p])))}catch(e){merged=polys}S.occ.push({owner,polys:merged,warVector:true})}S.warCells={};log('기존 점령 상태 변환','이전 격자 저장을 벡터 영토로 이전','시스템')}
   for(const w of S.wars){w.lines??=null;w.orders??=[];if(w.orders.some(o=>!Array.isArray(o.goal)))w.orders=w.orders.filter(o=>Array.isArray(o.goal));w.stats??={front:0,changes:0};w.taken??={[w.a]:0,[w.b]:0};w.forces??={[w.a]:{inf:24,armor:8,arty:6},[w.b]:{inf:24,armor:8,arty:6}};if(w.companyVersion!==1){for(const f of Object.values(w.forces))for(const k of ['inf','armor','arty'])f[k]=Math.max(0,Math.round((f[k]||0)*3));w.companyVersion=1}for(const f of Object.values(w.forces))f.mech??=0}
+  migrateCompanyEntities();const activeWars=new Set(S.wars.filter(w=>w.active).map(w=>w.id));for(const g of S.companyGroups)if(g.autoWar&&!activeWars.has(g.autoWar)){g.autoWar=null;g.autoFollow=false;g.war=null;g.line=null;g.status='대기'}
+  for(const w of S.wars)if(w.active&&w.lines?.length&&w.autoCompanySignature!==autoSignature(w)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
  }
  function seed(w){
   const polys=[];for(const g of G.countries)if(S.base[g.id]===w.a)polys.push(...g.polys);
@@ -7869,6 +7871,44 @@ const clip=vectorClip;
 
  const forceTypes=[['inf','보병','기본 전투'],['armor','전차','기동 보너스'],['mech','기계화보병','기동 보병'],['arty','포병','지원 보너스']];
  const personnelSize={inf:120,armor:65,mech:100,arty:95};
+ const AUTO_COMPANY_LIMIT=2000;
+ function autoSignature(w){return [w.a,w.b].map(side=>forceTypes.map(([k])=>Math.max(0,Math.floor(Number(w.forces?.[side]?.[k])||0))).join(',')).join('/')}
+ function migrateCompanyEntities(){
+  if(S.companyEntityVersion===2)return;
+  const groups=[];for(const g of S.companyGroups){const count=Math.max(0,Math.floor(g.count||1));for(let i=0;i<count;i++)groups.push({...g,id:i?uid():g.id,count:1,p:g.p.slice(),order:g.order?copy(g.order):null,active:Math.min(personnelSize[g.type]||0,g.active==null?(personnelSize[g.type]||0):Math.round(g.active/count))})}
+  S.companyGroups=groups;S.companyEntityVersion=2
+ }
+ function syncAutoCompanies(w,move=false){
+  const lines=(w.lines||[]).filter(l=>l.p?.length>1);if(!w.active||!lines.length)return;
+  const lengths=lines.map(l=>Math.max(.00001,lineLength(l.p))),total=lengths.reduce((a,b)=>a+b,0),cum=[];let sum=0;for(const n of lengths)cum.push(sum+=n);
+  const existing=new Map();for(const g of S.companyGroups)if(g.autoWar===w.id){const key=g.owner+'/'+g.type;let row=existing.get(key);if(!row)existing.set(key,row=[]);row.push(g)}
+  const removed=new Set(),created=[];
+  for(const [side,sign] of [[w.a,1],[w.b,-1]])for(let kidx=0;kidx<forceTypes.length;kidx++){
+   const k=forceTypes[kidx][0],requested=Math.max(0,Math.floor(Number(w.forces[side][k])||0)),count=Math.min(AUTO_COMPANY_LIMIT,requested);
+   if(requested>count){w.forces[side][k]=count;log('중대 편제 한도','병과별 최대 '+AUTO_COMPANY_LIMIT+'개 중대 · '+name(side),'시스템')}
+   const row=existing.get(side+'/'+k)||[];
+   for(let i=count;i<row.length;i++)removed.add(row[i].id);
+   for(let i=0;i<count;i++){
+    // Each persistent company has its own front assignment, movement target and identity.
+    const d=(i+.5)*total/Math.max(1,count);let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
+    const l=lines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1),p=sample(l.p,t),a=sample(l.p,Math.max(0,t-.006)),b=sample(l.p,Math.min(1,t+.006)),n=normal(a,b),lane=.025+kidx*.017+(i%3)*.004;
+    const target=[p[0]+sign*n[0]*lane,p[1]+sign*n[1]*lane];let g=row[i];
+    if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:target.slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k]};created.push(g)}
+    if(g.autoFollow!==false&&!g.order){g.war=w.id;g.line=l.id;g.autoTarget=target;if(move&&w.auto[side]&&country(side)?.mode!=='정지'){const delta=dist(g.p,target),step=.045;if(delta>1e-8){g.p=delta<=step?target.slice():lerp(g.p,target,step/delta);g.status='전선 이동'}else g.status='전선 대기'}}
+   }
+  }
+  if(removed.size)S.companyGroups=S.companyGroups.filter(g=>!removed.has(g.id));if(created.length)S.companyGroups.push(...created);
+  w.autoCompanySignature=autoSignature(w)
+ }
+ function updateCompanyStrength(w){
+  const grouped=new Map();for(const g of S.companyGroups)if(g.war===w.id||g.autoWar===w.id){const key=g.owner+'/'+g.type;let a=grouped.get(key);if(!a)grouped.set(key,a=[]);a.push(g)}
+  for(const side of [w.a,w.b])for(const [k] of forceTypes){const a=grouped.get(side+'/'+k)||[],r=w.personnel?.[side]?.[k];if(!r||!a.length)continue;
+   const total=Math.min(r.active,a.length*personnelSize[k]);let left=total;
+   for(let i=0;i<a.length;i++){const g=a[i],n=Math.min(personnelSize[k],Math.floor(total*(i+1)/a.length)-Math.floor(total*i/a.length));g.active=n;left-=n}
+   // The national pool is authoritative; no extra manpower is invented by rendering companies.
+  }
+ }
+
  function personnelSync(w,side){
   w.personnel??={};const rows=w.personnel[side]??={},f=forcesTotal(w,side);
   for(const [k] of forceTypes){const cap=Math.max(0,Math.round((f[k]||0)*personnelSize[k]));let r=rows[k];
@@ -7889,10 +7929,10 @@ const clip=vectorClip;
  function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return f;const r={};for(const [k] of forceTypes){const p=rows[k];r[k]=(f[k]||0)*(p?.cap?p.active/p.cap:0)}return r}
 
  const totalForce=f=>f?f.inf+f.armor+(f.mech||0)+f.arty:0,emptyForce=()=>({inf:0,armor:0,mech:0,arty:0});
- function forcesTotal(w,side){const f={...w.forces[side],mech:w.forces[side]?.mech||0};for(const g of S.companyGroups)if(g.owner===side&&g.war===w.id&&w.active)f[g.type]+=g.count;return f}
+ function forcesTotal(w,side){const f={...w.forces[side],mech:w.forces[side]?.mech||0};for(const g of S.companyGroups)if(g.owner===side&&g.war===w.id&&w.active&&!g.autoWar)f[g.type]+=g.count;return f}
  function closestFront(owner,p,preferred){let best=null;for(const w of S.wars){if(!w.active||!countriesOf(w).includes(owner)||(preferred&&w.id!==preferred))continue;for(const l of w.lines||[]){const b=bounds(l.p);const dd=Math.hypot(Math.max(b[0]-p[0],0,p[0]-b[2]),Math.max(b[1]-p[1],0,p[1]-b[3]));if(best&&dd>best.d)continue;for(let i=1;i<l.p.length;i++){const a=l.p[i-1],b=l.p[i],pr=projection(p,a,b);if(!best||pr.d<best.d)best={w,l,d:pr.d,p:lerp(a,b,pr.t)}}}}return best}
 
- function assignGroup(g){g.war=null;g.line=null;const n=closestFront(g.owner,g.p);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
+ function assignGroup(g){if(g.autoWar&&g.autoFollow!==false&&!g.order)return;g.war=g.autoWar||null;g.line=null;const n=closestFront(g.owner,g.p,g.autoWar||null);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
  function assignCompanies(){for(const g of S.companyGroups)assignGroup(g)}
  function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04,q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return c===g.owner||allied(g.owner,c)||o.kind==='operation'&&S.wars.some(w=>w.active&&pair(w,g.owner,c))});if(!ok){g.status='경계 대기';continue}g.p=q;g.opContact=o.kind==='operation';g.status=o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
 
@@ -7902,7 +7942,7 @@ const clip=vectorClip;
 
  function allocation(w){let f=allocationCache.get(w),ls=w.lines||[],groups=S.companyGroups.filter(g=>g.war===w.id),key=ls.map(l=>l.id).join('/')+'|'+countriesOf(w).map(s=>forceTypes.map(([k])=>w.forces[s][k]).join(',')).join('/')+'|'+groups.map(g=>[g.id,g.line,g.count,g.type].join(',')).join('/');if(f?.lines===ls&&f.key===key)return f.data;
   const data=new Map(),weights=ls.map(l=>Math.max(.001,lineLength(l.p))),sum=weights.reduce((a,b)=>a+b,0)||1;for(const l of ls)data.set(l.id,{[w.a]:emptyForce(),[w.b]:emptyForce()});
-  for(const side of countriesOf(w))for(const [k] of forceTypes){const total=w.forces[side][k],parts=weights.map((v,i)=>({i,n:Math.floor(total*v/sum),r:total*v/sum%1}));let left=total-parts.reduce((a,p)=>a+p.n,0);parts.sort((a,b)=>b.r-a.r);for(let i=0;i<parts.length&&left>0;i++,left--)parts[i].n++;for(const p of parts)data.get(ls[p.i].id)[side][k]=p.n}
+  for(const side of countriesOf(w))for(const [k] of forceTypes){const total=w.autoCompanySignature==null?w.forces[side][k]:0,parts=weights.map((v,i)=>({i,n:Math.floor(total*v/sum),r:total*v/sum%1}));let left=total-parts.reduce((a,p)=>a+p.n,0);parts.sort((a,b)=>b.r-a.r);for(let i=0;i<parts.length&&left>0;i++,left--)parts[i].n++;for(const p of parts)data.get(ls[p.i].id)[side][k]=p.n}
   for(const g of groups){const row=data.get(g.line)?.[g.owner];if(row)row[g.type]+=g.count}
   allocationCache.set(w,{lines:ls,key,data});return data
  }
@@ -7974,8 +8014,8 @@ const clip=vectorClip;
    return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
- const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);personnelDay(w,lines);delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b])continue;const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+ const territoryCache=new WeakMap();function warTurn(){state();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;const lines=ensure(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);personnelDay(w,lines);updateCompanyStrength(w);delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b])continue;const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
+const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
 let epoch=-1,turnMotion=[];
 self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];legacyTick();warTurn();let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
