@@ -8010,11 +8010,14 @@ const clip=vectorClip;
    else if((f.lastBattle||0)<S.time-86400000*2)f.integrity=Math.min(1,f.integrity+.012)
   }
  }
+
+ let fortIndexSource=null,fortIndexCount=-1,fortIndex=new Map();
  function gameFortNear(p){
-  let best=null,score=0;for(const f of S.forts||[]){if(f.build<1||f.integrity<=0||dist(p,f.p)>(f.kind==='city'?.22:.13))continue;const value=f.level*f.integrity;if(value>score){best=f;score=value}}
+  const forts=S.forts||[];if(fortIndexSource!==forts||fortIndexCount!==forts.length){fortIndexSource=forts;fortIndexCount=forts.length;fortIndex=new Map();for(const f of forts){const key=Math.floor(f.p[0]*4)+','+Math.floor(f.p[1]*4);let row=fortIndex.get(key);if(!row)fortIndex.set(key,row=[]);row.push(f)}}
+  let best=null,score=0;const x=Math.floor(p[0]*4),y=Math.floor(p[1]*4);
+  for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)for(const f of fortIndex.get(i+','+j)||[]){if(f.build<1||f.integrity<=0||dist(p,f.p)>(f.kind==='city'?.22:.13))continue;const value=f.level*f.integrity;if(value>score){best=f;score=value}}
   return best
  }
-
  function gameTerrain(p){
   let city=null,bd=.16;for(const c of S.cities||[]){const d=dist(c.p,p);if(d<bd){bd=d;city=c}}
   const river=gameRiverNear(p),mountain=gameMountainZones.some(([x,y,rx,ry])=>((p[0]-x)/rx)**2+((p[1]-y)/ry)**2<1);
