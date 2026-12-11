@@ -7891,7 +7891,7 @@ const clip=vectorClip;
    for(let i=0;i<count;i++){
     // Each persistent company has its own front assignment, movement target and identity.
     const d=(i+.5)*total/Math.max(1,count);let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
-    const l=lines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1),p=sample(l.p,t),a=sample(l.p,Math.max(0,t-.006)),b=sample(l.p,Math.min(1,t+.006)),n=normal(a,b),lane=.025+kidx*.017+(i%3)*.004;
+    const l=lines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1),p=sample(l.p,t),a=sample(l.p,Math.max(0,t-.006)),b=sample(l.p,Math.min(1,t+.006)),n=normal(a,b),lane=.045+kidx*.042+(i%3)*.012;
     const target=[p[0]+sign*n[0]*lane,p[1]+sign*n[1]*lane];let g=row[i];
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:target.slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k]};created.push(g)}
     if(g.autoFollow!==false&&!g.order){g.war=w.id;g.line=l.id;g.autoTarget=target;if(move&&w.auto[side]&&country(side)?.mode!=='정지'){const delta=dist(g.p,target),step=.045;if(delta>1e-8){g.p=delta<=step?target.slice():lerp(g.p,target,step/delta);g.status='전선 이동'}else g.status='전선 대기'}}
