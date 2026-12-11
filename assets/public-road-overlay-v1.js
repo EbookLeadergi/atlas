@@ -44,7 +44,7 @@
  function tiles(left,right,bottom,top,z){const n=2**z,x0=Math.max(0,Math.floor((left+180)/360*n)),x1=Math.min(n-1,Math.floor((right+180)/360*n)),y0=Math.max(0,Math.floor(merc(top)*n)),y1=Math.min(n-1,Math.floor(merc(bottom)*n));const out=[];for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)out.push({z,x,y,key:z+'/'+x+'/'+y});return out}
  function visible(view,W,H,small,draw){
   redraw=draw;const left=Math.max(-180,view.lon-W/(2*view.z)),right=Math.min(180,view.lon+W/(2*view.z)),bottom=Math.max(-85.05,view.lat-H/(2*view.z)),top=Math.min(85.05,view.lat+H/(2*view.z));
-  let z=Math.min(11,Math.max(3,Math.ceil(Math.log2(view.z*360/150)))),list=tiles(left,right,bottom,top,z);while(list.length>(small?16:24)&&z>3)list=tiles(left,right,bottom,top,--z);
+  let z=Math.min(14,Math.max(3,Math.ceil(Math.log2(view.z*360/125)))),list=tiles(left,right,bottom,top,z);while(list.length>(small?16:24)&&z>3)list=tiles(left,right,bottom,top,--z);
   wanted.clear();for(const t of list)wanted.set(t.key,t);for(const [k,c] of pending)if(!wanted.has(k))c.abort();
   for(const t of list){const v=cache.get(t.key);if(v?.failed&&v.until<Date.now())cache.delete(t.key)}
   trim();pump();return {z,rows:list.map(t=>cache.get(t.key)).filter(v=>v&&!v.failed),loading:list.some(t=>!cache.has(t.key)),failed:list.length>0&&list.every(t=>cache.get(t.key)?.failed)}
