@@ -8658,7 +8658,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
  }
 
 
- const gameRoadStyles=[{label:'주도로',zoom:7,w:1.7,color:'#e7d9a5'},{label:'간선도로',zoom:20,w:1.15,color:'#dfd1b3'},{label:'세부도로',zoom:55,w:.65,color:'#d6d4bf'}];
+ const gameRoadStyles=[{label:'주도로',zoom:7,w:1.45,color:'#e7d4a0'},{label:'간선도로',zoom:20,w:.95,color:'#dfd1b3'},{label:'세부도로',zoom:55,w:.65,color:'#d6d4bf'}];
  let gameRoadCache=null;
 
  function gameRoadCurve(a,b){
@@ -8745,56 +8745,91 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
 
  // Fictional visual roads: independent of simulation and not actual infrastructure.
+
+ // Irregular, entirely fictional decorative street networks. No real transport data.
  const roadDetailLevels=[
-  {spacing:1.6,zoom:7,width:.65,alpha:.60,rural:.19,urban:.72},
-  {spacing:.45,zoom:28,width:.58,alpha:.59,rural:.21,urban:.88},
-  {spacing:.13,zoom:90,width:.48,alpha:.52,rural:.13,urban:.93},
-  {spacing:.04,zoom:300,width:.40,alpha:.46,rural:.07,urban:.98}
+  {size:6,zoom:7,width:.78,alpha:.68,rural:.19,urban:.85,radius:2.0,range:3.6},
+  {size:1.7,zoom:24,width:.65,alpha:.64,rural:.17,urban:.90,radius:1.15,range:1.05},
+  {size:.48,zoom:85,width:.53,alpha:.58,rural:.10,urban:.94,radius:.55,range:.30},
+  {size:.16,zoom:245,width:.44,alpha:.52,rural:.04,urban:.98,radius:.24,range:.10}
  ];
  const capitalLikeNames=new Set(['서울','평양','베이징','도쿄','타이베이','베를린','파리','런던','바르샤바','프라하','빈','로마','모스크바','키이우','민스크','빌뉴스','리가','탈린','부다페스트','마드리드','리스본','헬싱키','스톡홀름','오슬로','코펜하겐','암스테르담','브뤼셀','아테네','벨그라드','뉴델리','카이로','워싱턴','멕시코시티']);
- let detailRoadWorld=null,detailRoadCities=null,detailRoadCityStamp='',detailRoadView='',detailRoadPaths=[],detailRoadTiles=new Map(),detailRoadCityList=[];
+ let detailRoadWorld=null,detailRoadCityStamp='',detailRoadView='',detailRoadPaths=[],detailRoadTiles=new Map(),detailRoadSeeds=new Map(),detailRoadCityList=[];
  function roadNoise(x,y,k=0){let v=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(k+1,1442695041);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967296}
- function roadDensity(p,cities){let d=0;for(const c of cities){const x=(p[0]-c.p[0])*Math.max(.35,Math.cos(c.p[1]*Math.PI/180)),y=p[1]-c.p[1],r=Math.hypot(x,y),radius=c.capital?1.5:.72;d=Math.max(d,Math.exp(-3.5*r*r/(radius*radius))*(c.capital?1:.79))}return d}
- function roadNode(ix,iy,l){const s=l.spacing;return [(ix+.5+(roadNoise(ix,iy,11)-.5)*.70)*s,(iy+.5+(roadNoise(ix,iy,17)-.5)*.70)*s]}
+ function roadDensity(p,cities,l){
+  let d=0;
+  for(const c of cities){
+   const dx=(p[0]-c.p[0])*Math.max(.42,Math.cos(c.p[1]*Math.PI/180)),dy=p[1]-c.p[1],radius=l.radius*(c.capital?1.6:1),r2=(dx*dx+dy*dy)/(radius*radius);
+   d=Math.max(d,Math.exp(-2.8*r2)*(c.capital?1:.75))
+  }return d
+ }
+ function roadTileSeeds(level,tx,ty){
+  const key=level+'/'+tx+'/'+ty;if(detailRoadSeeds.has(key))return detailRoadSeeds.get(key);
+  const l=roadDetailLevels[level],size=l.size,x=tx*size,y=ty*size,
+   cities=detailRoadCityList.filter(c=>c.p[0]>x-size-7&&c.p[0]<x+size+7&&c.p[1]>y-size-4&&c.p[1]<y+size+4);
+  const points=[],spacing=size*.065;
+  // A scattered set of settlement junctions rather than a jittered grid.
+  for(let i=0;i<72;i++){
+   const p=[x+roadNoise(tx,ty,100+level*1000+i*3)*size,y+roadNoise(tx,ty,101+level*1000+i*3)*size],density=roadDensity(p,cities,l);
+   const mountain=gameMountainZones.some(([cx,cy,rx,ry])=>((p[0]-cx)/rx)**2+((p[1]-cy)/ry)**2<1);
+   const chance=l.rural*(mountain?.45:1)+(l.urban-l.rural)*density;
+   if(roadNoise(tx,ty,102+level*1000+i*3)>chance||points.some(n=>dist(n.p,p)<spacing*(density>.35?.62:1)))continue;
+   points.push({p,id:key+'/'+i,density,seed:roadNoise(tx,ty,2000+i+level*100),city:false})
+  }
+  // One irregular center junction per known game city. Surrounding streets fan into it.
+  for(const c of cities)if(c.p[0]>=x&&c.p[0]<x+size&&c.p[1]>=y&&c.p[1]<y+size)points.push({p:c.p,id:'city/'+c.id,density:c.capital?1:.75,seed:.5,city:true});
+  detailRoadSeeds.set(key,points);const max=atlasLowMemory()?480:900;while(detailRoadSeeds.size>max)detailRoadSeeds.delete(detailRoadSeeds.keys().next().value);return points
+ }
+ function appendOrganicRoad(path,a,b,l){
+  const p=a.p,q=b.p,d=dist(p,q);if(d<1e-7)return;
+  const n=normal(p,q),bend=Math.min(d*.24,l.size*.075),sign=a.seed<b.seed?-1:1,offset=bend*sign*(.25+.65*Math.abs(a.seed-b.seed));
+  const m=lerp(p,q,.50),mid=[m[0]+n[0]*offset,m[1]+n[1]*offset];
+  const c1=lerp(p,mid,.42),c2=lerp(p,mid,.84),c3=lerp(mid,q,.25),c4=lerp(mid,q,.74);
+  // Two gently curved sections with varying curvature instead of repeated sine waves.
+  path.moveTo(p[0],p[1]);path.bezierCurveTo(c1[0]-n[0]*offset*.18,c1[1]-n[1]*offset*.18,c2[0],c2[1],mid[0],mid[1]);
+  path.bezierCurveTo(c3[0]+n[0]*offset*.16,c3[1]+n[1]*offset*.16,c4[0]-n[0]*offset*.12,c4[1]-n[1]*offset*.12,q[0],q[1])
+ }
  function detailRoadTile(level,tx,ty){
   const key=level+'/'+tx+'/'+ty;let path=detailRoadTiles.get(key);if(path){detailRoadTiles.delete(key);detailRoadTiles.set(key,path);return path}
-  const l=roadDetailLevels[level],s=l.spacing,size=s*8,pathCities=detailRoadCityList.filter(c=>c.p[0]>=tx*size-5&&c.p[0]<=(tx+1)*size+5&&c.p[1]>=ty*size-3&&c.p[1]<=(ty+1)*size+3);
+  const l=roadDetailLevels[level],own=roadTileSeeds(level,tx,ty),near=[],used=new Set();
+  for(let x=tx-1;x<=tx+1;x++)for(let y=ty-1;y<=ty+1;y++)near.push(...roadTileSeeds(level,x,y));
   path=new Path2D();
-  for(let ix=tx*8;ix<tx*8+8;ix++)for(let iy=ty*8;iy<ty*8+8;iy++){
-   const a=roadNode(ix,iy,l),density=roadDensity(a,pathCities);
-   for(const [dx,dy,kind] of [[1,0,0],[0,1,1],[1,1,2],[-1,1,3]]){
-    const probability=(l.rural+(l.urban-l.rural)*density)*(kind<2?1:.24),chance=roadNoise(ix,iy,41+kind+level*5);if(chance>probability)continue;
-    const b=roadNode(ix+dx,iy+dy,l),n=normal(a,b),bend=(roadNoise(ix,iy,71+kind)-.5)*s*.64,p=lerp(a,b,.33),q=lerp(a,b,.68);
-    path.moveTo(a[0],a[1]);path.bezierCurveTo(p[0]+n[0]*bend,p[1]+n[1]*bend,q[0]-n[0]*bend*.85,q[1]-n[1]*bend*.85,b[0],b[1])
+  for(const a of own){
+   const candidates=[];for(const b of near){if(b.id===a.id)continue;const d=dist(a.p,b.p);if(d>l.range||d<1e-7)continue;candidates.push({b,d,angle:Math.atan2(b.p[1]-a.p[1],b.p[0]-a.p[0])})}
+   candidates.sort((u,v)=>u.d-v.d);const angles=[],limit=a.city?7:a.density>.32?3:a.seed>.65?2:1;
+   for(const c of candidates){
+    if(angles.some(v=>Math.abs(Math.atan2(Math.sin(v-c.angle),Math.cos(v-c.angle)))<.85))continue;
+    const edge=[a.id,c.b.id].sort().join('|');if(!used.has(edge)){used.add(edge);appendOrganicRoad(path,a,c.b,l)}
+    angles.push(c.angle);if(angles.length>=limit)break
    }
   }
-  detailRoadTiles.set(key,path);const max=atlasLowMemory()?220:420;while(detailRoadTiles.size>max)detailRoadTiles.delete(detailRoadTiles.keys().next().value);return path
+  detailRoadTiles.set(key,path);const max=atlasLowMemory()?160:300;while(detailRoadTiles.size>max)detailRoadTiles.delete(detailRoadTiles.keys().next().value);return path
  }
  function paintDetailRoads(){
   if(!layers.road||view.z<7||typeof Path2D!=='function')return;
   const cityStamp=(S.cities||[]).map(c=>c.name+':'+c.p.join(',')+':'+!!c.capital).join('|');
-  if(detailRoadWorld!==S||detailRoadCities!==S.cities||detailRoadCityStamp!==cityStamp){detailRoadWorld=S;detailRoadCities=S.cities;detailRoadCityStamp=cityStamp;detailRoadTiles.clear();detailRoadView='';detailRoadCityList=(S.cities||[]).map(c=>({p:c.p,capital:!!c.capital||capitalLikeNames.has(c.name)}))}
+  if(detailRoadWorld!==S||detailRoadCityStamp!==cityStamp){detailRoadWorld=S;detailRoadCityStamp=cityStamp;detailRoadTiles.clear();detailRoadSeeds.clear();detailRoadView='';detailRoadCityList=(S.cities||[]).map((c,i)=>({id:c.id||i,p:c.p,capital:!!c.capital||capitalLikeNames.has(c.name)}))}
   const key=[view.lon,view.lat,view.z,W,H].join('/');
   if(key!==detailRoadView){
    detailRoadView=key;detailRoadPaths=[];
    const left=Math.max(-180,view.lon-W/(2*view.z)),right=Math.min(180,view.lon+W/(2*view.z)),bottom=Math.max(-85,view.lat-H/(2*view.z)),top=Math.min(85,view.lat+H/(2*view.z));
    for(let k=0;k<roadDetailLevels.length;k++){const l=roadDetailLevels[k];if(view.z<l.zoom)continue;
-    const size=l.spacing*8,path=new Path2D(),tiles=[];
+    // Fade broad regional routes as street-level detail is revealed.
+    const size=l.size,path=new Path2D(),tiles=[];
     for(let x=Math.floor(left/size);x<=Math.floor(right/size);x++)for(let y=Math.floor(bottom/size);y<=Math.floor(top/size);y++)tiles.push([x,y]);
-    const cap=atlasLowMemory()?160:300;
-    if(tiles.length>cap){tiles.sort((a,b)=>Math.hypot((a[0]+.5)*size-view.lon,(a[1]+.5)*size-view.lat)-Math.hypot((b[0]+.5)*size-view.lon,(b[1]+.5)*size-view.lat));tiles.length=cap}
+    const cap=atlasLowMemory()?100:180;if(tiles.length>cap){tiles.sort((a,b)=>Math.hypot((a[0]+.5)*size-view.lon,(a[1]+.5)*size-view.lat)-Math.hypot((b[0]+.5)*size-view.lon,(b[1]+.5)*size-view.lat));tiles.length=cap}
     for(const [x,y] of tiles)path.addPath(detailRoadTile(k,x,y));detailRoadPaths.push({path,l})
    }
   }
   ctx.save();clipLand();atlasWorldTransform();ctx.lineJoin='round';ctx.lineCap='round';
-  for(let i=detailRoadPaths.length-1;i>=0;i--){const {path,l}=detailRoadPaths[i];ctx.globalAlpha=l.alpha;ctx.strokeStyle='#68695d';ctx.lineWidth=(l.width+.25)/view.z;ctx.stroke(path);ctx.strokeStyle='#e8dfc5';ctx.lineWidth=l.width/view.z;ctx.stroke(path)}ctx.restore()
+  for(let i=detailRoadPaths.length-1;i>=0;i--){const {path,l}=detailRoadPaths[i];ctx.globalAlpha=l.alpha;ctx.strokeStyle='#79786a';ctx.lineWidth=(l.width+.30)/view.z;ctx.stroke(path);ctx.strokeStyle=i===0?'#e8d9b5':'#e8e1cf';ctx.lineWidth=l.width/view.z;ctx.stroke(path)}ctx.restore()
  }
 
  function paintGameRoads(){
   if((!layers.road&&!layers.rail)||view.z<7)return;
   paintDetailRoads();const net=gameRoadNetwork(),left=view.lon-W/(2*view.z),right=view.lon+W/(2*view.z),bottom=view.lat-H/(2*view.z),top=view.lat+H/(2*view.z);
   ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
-  if(layers.road)for(let tier=2;tier>=0;tier--){const st=gameRoadStyles[tier];if(view.z<st.zoom)continue;
+  if(layers.road)for(let tier=1;tier>=0;tier--){const st=gameRoadStyles[tier];if(view.z<st.zoom)continue;
    ctx.beginPath();for(const e of net.edges){const b=e.box;if(e.tier!==tier||b[2]<left||b[0]>right||b[3]<bottom||b[1]>top)continue;for(let i=0;i<e.p.length;i++){const q=project(e.p[i]);i?ctx.lineTo(...q):ctx.moveTo(...q)}}
    ctx.strokeStyle='#69665b88';ctx.lineWidth=st.w+.65;ctx.stroke();ctx.strokeStyle=st.color;ctx.lineWidth=st.w;ctx.stroke()
   }
