@@ -1,4 +1,5 @@
 'use strict';
+importScripts('assets/fixed-road-atlas-v1.js?v=2');
 let G={countries:[],rivers:[]},S=null,tick,frontLine;const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),uid=()=>Math.random().toString(36).slice(2,10),copy=x=>JSON.parse(JSON.stringify(x)),dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const country=id=>S.countries.find(c=>c.id===id),color=id=>country(id)?.color||'#9ca7a0',name=id=>country(id)?.name||'미지정',date=()=>new Date(S.time).toISOString().slice(0,10),log=(title,detail,type='사건')=>{S.logs.unshift({date:date(),title,detail,type});if(S.logs.length>400)S.logs.pop()};
 const ringRayCache=new WeakMap();function ringContains(p,r){let hit=false,x=p[0],y=p[1];if(r.length<80){for(let i=0,j=r.length-1;i<r.length;j=i++){let a=r[i],b=r[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])hit=!hit}return hit}
@@ -7986,7 +7987,7 @@ const clip=vectorClip;
 
  function assignGroup(g){if(g.reserveHold){g.war=null;g.line=null;return}if(g.autoWar&&g.autoFollow!==false&&!g.order)return;g.war=g.autoWar||null;g.line=null;const n=closestFront(g.owner,g.p,g.autoWar||null);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
  function assignCompanies(){for(const g of S.companyGroups)assignGroup(g)}
- function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='move'&&!o.transportChecked){const to=o.destination||o.points[o.points.length-1];o.destination=to.slice();if(!gameDomesticPoint(g.owner,g.p)||!gameDomesticPoint(g.owner,to)){g.status='국내 이동만 가능';continue}const route=gameDomesticRoute(g.owner,g.p,to);if(!route){g.status='도로 연결 대기';continue}o.points=route;o.index=0;o.transport=true;o.transportChecked=true}const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;g.opContact=(o.kind==='operation'||o.kind==='landing')&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?'상륙 완료 · 육상전':'해상 이동'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
+ function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='move'&&(!o.transportChecked||o.roadVersion!==2)){const to=o.destination||o.points[o.points.length-1];o.destination=to.slice();if(!gameDomesticPoint(g.owner,g.p)||!gameDomesticPoint(g.owner,to)){g.status='국내 이동만 가능';continue}const route=gameDomesticRoute(g.owner,g.p,to);if(!route){g.status='도로 연결 대기';continue}o.points=route;o.index=0;o.transport=true;o.transportChecked=true;o.roadVersion=2}const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;g.opContact=(o.kind==='operation'||o.kind==='landing')&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?'상륙 완료 · 육상전':'해상 이동'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':'목표 도달'}}}}
 
  const allocationCache=new WeakMap();
  function resolveCompanyOperations(){const groups=new Map();for(const g of S.companyGroups){if(!g.opContact||!branchProfile[g.type]?.front||g.active===0)continue;const enemy=rawControl(g.p);if(!enemy||enemy===g.owner)continue;const w=S.wars.find(w=>w.active&&pair(w,g.owner,enemy));if(!w||w.mobilization?.phase==='assembly')continue;const k=w.id+'/'+g.owner;let group=groups.get(k);if(!group){group={w,owner:g.owner,enemy,polys:[],positions:[]};groups.set(k,group)}const r=.012,ring=Array.from({length:9},(_,i)=>[g.p[0]+r*Math.cos(i*Math.PI/4),g.p[1]+r*Math.sin(i*Math.PI/4)]);ring[8]=ring[0].slice();group.polys.push([ring]);group.positions.push(g.p)}
@@ -8224,44 +8225,30 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
  let gameRoadCache=null;
 
- function gameRoadCurve(a,b){
-  const len=dist(a.p,b.p),n=normal(a.p,b.p),steps=clamp(Math.ceil(len/.24),6,24),bend=Math.min(.085,len*.035),phase=((a.i*37+b.i*17)%19)/19*Math.PI*2,points=[a.p];
-  for(let i=1;i<steps;i++){const t=i/steps,base=lerp(a.p,b.p,t),v=bend*Math.sin(Math.PI*t)*(.60*Math.sin(t*Math.PI*3+phase)+.40*Math.sin(t*Math.PI*7+phase*.7));points.push([base[0]+n[0]*v,base[1]+n[1]*v])}
-  points.push(b.p);return points
- }
-
  function gameRoadNetwork(){
-  const stamp=[S.cities?.length,S.claims.length,JSON.stringify(S.base)].join('/');
-  if(gameRoadCache?.world===S&&gameRoadCache.stamp===stamp)return gameRoadCache;
-  const nodes=[],edges=[],byOwner=new Map(),keys=new Set();
-  function addNode(p,label,owner,virtual=false){
-   if(!owner||!country(owner))return;const n={p:p.slice(),label,owner,virtual,i:nodes.length};nodes.push(n);let a=byOwner.get(owner);if(!a)byOwner.set(owner,a=[]);a.push(n);return n
+  const stamp=[S.claims.length,JSON.stringify(S.base),S.cities?.length].join('/');
+  if(gameRoadCache?.world===S&&gameRoadCache.stamp===stamp&&gameRoadCache.claims===S.claims)return gameRoadCache;
+  const nodes=[],edges=[],byOwner=new Map(),ownerEdges=new Map(),keys=new Set(),pointMap=new Map();
+  function node(p){
+   const key=p.join(',');if(pointMap.has(key))return pointMap.get(key);
+   const owner=legal(p);if(!owner||!country(owner)){pointMap.set(key,null);return null}
+   const n={p,i:nodes.length,owner,virtual:true,label:'가상 도로 지점'};nodes.push(n);pointMap.set(key,n);return n
   }
-  for(const c of S.cities||[])addNode(c.p,c.name,legal(c.p));
-  // Virtual town markers give smaller scenarios a visible transport network as well.
-  for(const g of G.countries){const owner=S.base[g.id];if(!owner||!g.center||byOwner.has(owner)||legal(g.center)!==owner)continue;addNode(g.center,'가상 지역 거점',owner,true)}
-  function addEdge(a,b,tier){
-   const key=[a.i,b.i].sort((a,b)=>a-b).join('/');if(keys.has(key)||dist(a.p,b.p)<.025)return false;
-   // Decorative curves drawn from game nodes, not a representation of actual roads.
-   const p=gameRoadCurve(a,b);
-   keys.add(key);edges.push({a:a.i,b:b.i,tier,rail:tier===0,p,box:bounds(p)});return true
-  }
-  for(const [owner,list] of byOwner){
-   const hubs=list.slice(0,24);
-   for(let i=0;i<hubs.length;i++){
-    const a=hubs[i],near=hubs.filter(b=>b!==a).sort((b,c)=>dist(a.p,b.p)-dist(a.p,c.p)).slice(0,3);
-    near.forEach((b,j)=>addEdge(a,b,j===0?0:1));
-    // Small fictional local street stubs, no actual street names or coordinates imported.
-    const radius=.055;for(let j=0;j<3;j++){
-     const angle=(i*1.7+j*Math.PI*2/3),p=[a.p[0]+Math.cos(angle)*radius,a.p[1]+Math.sin(angle)*radius];
-     if(legal(p)!==owner)continue;const b={p,i:nodes.length,label:'가상 소도로',owner,virtual:true};nodes.push(b);addEdge(a,b,2)
-    }
+  for(const region of globalThis.ATLAS_FIXED_ROADS||[])for(let tier=0;tier<region.tiers.length;tier++)for(const line of region.tiers[tier]){
+   for(let j=1;j<line.length;j++){
+    const a=node(line[j-1]),b=node(line[j]);if(!a||!b||a.owner!==b.owner||a===b)continue;
+    const key=Math.min(a.i,b.i)+'/'+Math.max(a.i,b.i);if(keys.has(key))continue;
+    if(legal(lerp(a.p,b.p,.25))!==a.owner||legal(lerp(a.p,b.p,.5))!==a.owner||legal(lerp(a.p,b.p,.75))!==a.owner)continue;
+    keys.add(key);const p=[a.p,b.p],e={a:a.i,b:b.i,tier,rail:false,p,box:bounds(p)};edges.push(e);
+    let list=ownerEdges.get(a.owner);if(!list)ownerEdges.set(a.owner,list=[]);list.push(e);
    }
   }
-  return gameRoadCache={world:S,stamp,nodes,edges,byOwner}
+  const used=new Set(edges.flatMap(e=>[e.a,e.b]));
+  for(const n of nodes){if(!used.has(n.i))continue;let list=byOwner.get(n.owner);if(!list)byOwner.set(n.owner,list=[]);list.push(n)}
+  for(const c of S.cities||[]){const list=byOwner.get(legal(c.p))||[];let best=null,d=.035;for(const n of list){const dd=dist(n.p,c.p);if(dd<d){best=n;d=dd}}if(best){best.virtual=false;best.label=c.name}}
+  for(const list of byOwner.values())list.sort((a,b)=>Number(a.virtual)-Number(b.virtual)||a.i-b.i);
+  return gameRoadCache={world:S,stamp,claims:S.claims,nodes,edges,byOwner,ownerEdges}
  }
-
- // Schematic transportation game graph: all links are fictional, not actual infrastructure.
 
  // Domestic-only fictional graph. Foreign territory, including allied territory, is not a domestic link.
  function gameDomesticPoint(owner,p){return legal(p)===owner&&rawControl(p)===owner}
@@ -8272,11 +8259,11 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
  let transportCache=null;
  function transportStatus(owner){
-  const net=gameRoadNetwork(),stamp=[S.time,S.occ.length,S.claims.length].join('/');
+  const net=gameRoadNetwork(),stamp=[S.occ.length,S.claims.length].join('/');
   if(!transportCache||transportCache.net!==net||transportCache.stamp!==stamp||transportCache.occ!==S.occ)transportCache={net,stamp,occ:S.occ,owners:new Map()};
   if(transportCache.owners.has(owner))return transportCache.owners.get(owner);
   const adj=new Map(),edges=[],hubs=net.byOwner.get(owner)||[],allowed=p=>gameDomesticPoint(owner,p);
-  for(const e of net.edges){if(net.nodes[e.a].owner!==owner||net.nodes[e.b].owner!==owner)continue;
+  for(const e of net.ownerEdges.get(owner)||[]){
    if(!e.p.every(allowed)||!e.p.slice(1).every((p,i)=>gameDomesticSegment(owner,e.p[i],p)))continue;
    edges.push(e);for(const [a,b] of [[e.a,e.b],[e.b,e.a]]){let row=adj.get(a);if(!row)adj.set(a,row=[]);row.push({to:b,e})}
   }
@@ -8290,7 +8277,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   const prev=new Map([[a.i,null]]),queue=[a.i];for(let i=0;i<queue.length&&!prev.has(b.i);i++)for(const v of s.adj.get(queue[i])||[])if(!prev.has(v.to)){prev.set(v.to,{from:queue[i],e:v.e});queue.push(v.to)}
   if(!prev.has(b.i))return null;
   const pieces=[];for(let at=b.i;at!==a.i;){const v=prev.get(at);pieces.push(v.e.a===v.from?v.e.p:v.e.p.slice().reverse());at=v.from}
-  const route=[a.p,...pieces.reverse().flatMap(p=>p.slice(1)),to];
+  const route=[from,a.p,...pieces.reverse().flatMap(p=>p.slice(1)),to];
   return route.filter((p,i)=>!i||dist(p,route[i-1])>1e-6)
  }
  function supplyTick(w){
