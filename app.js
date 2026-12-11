@@ -8760,7 +8760,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
 
  // The visible network is the same fixed fictional graph used by the game.
- let fixedRoadPaths=null;
+ let fixedRoadPaths=null,detailRoadKey='',detailRoadCanvas=null;
  function paintGameRoads(){
   const label=$('road-attribution'),overlay=window.ATLAS_ROAD_OVERLAY,enabled=layers.road&&view.z>=3&&overlay;
   if(label)label.hidden=!enabled;
@@ -8768,10 +8768,17 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   else if(!window.atlasNavigating){
    const v=overlay.visible(view,W,H,atlasLowMemory(),()=>{if(!window.atlasNavigating)draw()});
    const status=$('road-status');if(status)status.textContent=v.failed?' · 도로 연결 실패':v.loading?' · 로딩 중':'';
-   ctx.save();atlasWorldTransform();ctx.lineJoin='round';ctx.lineCap='round';
-   const styles=[['#d8d4c4',.55,.78],['#e7d1a0',.95,.92],['#f0dca9',1.5,.98]];
-   for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];if(i===0&&v.z<7)continue;ctx.globalAlpha=alpha;ctx.lineWidth=width/view.z;ctx.strokeStyle=color;for(const t of v.rows)ctx.stroke(t.groups[i])}
-   ctx.restore()
+   const key=[view.lon,view.lat,view.z,W,H,C.width,C.height,v.revision,v.z].join('/');
+   if(!detailRoadCanvas)detailRoadCanvas=document.createElement('canvas');
+   if(key!==detailRoadKey){
+    detailRoadKey=key;detailRoadCanvas.width=C.width;detailRoadCanvas.height=C.height;
+    const r=detailRoadCanvas.getContext('2d'),dx=C.width/W,dy=C.height/H;
+    r.setTransform(dx*view.z,0,0,-dy*view.z,dx*(W/2-view.lon*view.z),dy*(H/2+view.lat*view.z));
+    r.lineJoin='round';r.lineCap='round';
+    const styles=[['#d8d4c4',view.z<30?.42:.65,.82],['#e7d1a0',.85,.94],['#f0dca9',1.25,.98]];
+    for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];r.globalAlpha=alpha;r.lineWidth=width/view.z;r.strokeStyle=color;for(const t of v.rows)r.stroke(t.groups[i])}
+   }
+   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(detailRoadCanvas,0,0);ctx.restore()
   }
   if(!layers.gameRoad||view.z<3)return;
   const net=gameRoadNetwork();

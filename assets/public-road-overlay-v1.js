@@ -9,7 +9,7 @@
  function packed(bytes){const r=reader(bytes),a=[];while(r.pos<r.end)a.push(r.v());return a}
  function decode(bytes,z,x,y){
   const groups=[new Path2D(),new Path2D(),new Path2D()],scale=2**z;let vertices=0;
-  const maxVertices=25000,zig=v=>(v%2?-(v+1)/2:v/2);
+  const maxVertices=90000,zig=v=>(v%2?-(v+1)/2:v/2);
   fields(new Uint8Array(bytes),(f,w,r)=>{
    if(f!==3||w!==2)return false;
    const layer=r.block(),features=[],keys=[],vals=[];let name='',extent=4096;
@@ -21,7 +21,7 @@
     fields(feature,(f,w,r)=>{if(f===2&&w===2){tags=packed(r.block());return true}if(f===3&&w===0){type=r.v();return true}if(f===4&&w===2){geometry=r.block();return true}return false});
     if(type!==2||!geometry)continue;
     let cls='';for(let i=0;i+1<tags.length;i+=2)if(tags[i]===ci){cls=vals[tags[i+1]];break}
-    const tier=['motorway','trunk'].includes(cls)?2:['primary','secondary'].includes(cls)?1:['tertiary','minor','service','residential','unclassified','living_street','track','road'].includes(cls)?0:-1;
+    const tier=['motorway','trunk'].includes(cls)?2:['primary','secondary'].includes(cls)?1:['tertiary','minor','service','residential','unclassified','living_street','track','road','path','motorway_link','trunk_link','primary_link','secondary_link','tertiary_link'].includes(cls)?0:-1;
     if(tier<0)continue;
     const path=groups[tier],g=reader(geometry);let xx=0,yy=0;
     while(g.pos<g.end&&vertices<maxVertices){const c=g.v(),cmd=c%8,count=Math.floor(c/8);if(cmd===7)continue;if(cmd!==1&&cmd!==2||count>100000)break;
@@ -30,10 +30,10 @@
    }return true
   });return {groups,vertices}
  }
- const cache=new Map(),pending=new Map(),wanted=new Map();let active=0,redraw=null,timer=0;
- function notify(){if(timer)return;timer=setTimeout(()=>{timer=0;redraw?.()},100)}
- function trim(){let points=0;for(const v of cache.values())points+=v.vertices||0;for(const [k,v] of cache){if(cache.size<=40&&points<=350000)break;if(wanted.has(k))continue;cache.delete(k);points-=v.vertices||0}}
- function pump(){for(const [key,t] of wanted){if(active>=3)break;if(cache.has(key)||pending.has(key))continue;
+ const cache=new Map(),pending=new Map(),wanted=new Map();let active=0,redraw=null,timer=0,revision=0,smallMode=false;
+ function notify(){revision++;if(timer)return;timer=setTimeout(()=>{timer=0;redraw?.()},180)}
+ function trim(){let points=0;for(const v of cache.values())points+=v.vertices||0;for(const [k,v] of cache){if(cache.size<=(smallMode?120:220)&&points<=(smallMode?2000000:4000000))break;if(wanted.has(k))continue;cache.delete(k);points-=v.vertices||0}}
+ function pump(){for(const [key,t] of wanted){if(active>=(smallMode?4:6))break;if(cache.has(key)||pending.has(key))continue;
   active++;const c=new AbortController();pending.set(key,c);
   fetch('https://tiles.openfreemap.org/planet/latest/'+key+'.pbf',{signal:c.signal,cache:'force-cache'}).then(r=>{if(!r.ok)throw Error('tile '+r.status);return r.arrayBuffer()})
   .then(b=>{if(b.byteLength>4000000)throw Error('tile budget');if(!c.signal.aborted)cache.set(key,decode(b,t.z,t.x,t.y))})
@@ -44,10 +44,24 @@
  function tiles(left,right,bottom,top,z){const n=2**z,x0=Math.max(0,Math.floor((left+180)/360*n)),x1=Math.min(n-1,Math.floor((right+180)/360*n)),y0=Math.max(0,Math.floor(merc(top)*n)),y1=Math.min(n-1,Math.floor(merc(bottom)*n));const out=[];for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)out.push({z,x,y,key:z+'/'+x+'/'+y});return out}
  function visible(view,W,H,small,draw){
   redraw=draw;const left=Math.max(-180,view.lon-W/(2*view.z)),right=Math.min(180,view.lon+W/(2*view.z)),bottom=Math.max(-85.05,view.lat-H/(2*view.z)),top=Math.min(85.05,view.lat+H/(2*view.z));
-  let z=Math.min(14,Math.max(3,Math.ceil(Math.log2(view.z*360/125)))),list=tiles(left,right,bottom,top,z);while(list.length>(small?16:24)&&z>3)list=tiles(left,right,bottom,top,--z);
-  wanted.clear();for(const t of list)wanted.set(t.key,t);for(const [k,c] of pending)if(!wanted.has(k))c.abort();
-  for(const t of list){const v=cache.get(t.key);if(v?.failed&&v.until<Date.now())cache.delete(t.key)}
-  trim();pump();return {z,rows:list.map(t=>cache.get(t.key)).filter(v=>v&&!v.failed),loading:list.some(t=>!cache.has(t.key)),failed:list.length>0&&list.every(t=>cache.get(t.key)?.failed)}
+  smallMode=small;
+  // Load a complete overview first, then finer tiles across the entire visible region.
+  const budget=small?80:150,ideal=Math.min(14,Math.max(8,Math.ceil(Math.log2(view.z*360/65))));
+  let z=ideal;while(z>3&&tiles(left,right,bottom,top,z).length>budget)z--;
+  const baseZ=Math.max(3,z-1),base=tiles(left,right,bottom,top,baseZ),list=tiles(left,right,bottom,top,z);
+  wanted.clear();for(const t of base)wanted.set(t.key,t);
+  list.sort((a,b)=>{const n=2**z,cx=(view.lon+180)/360*n,cy=merc(view.lat)*n;return Math.hypot(a.x+.5-cx,a.y+.5-cy)-Math.hypot(b.x+.5-cx,b.y+.5-cy)});
+  for(const t of list)wanted.set(t.key,t);for(const [k,c] of pending)if(!wanted.has(k))c.abort();
+  for(const t of wanted.values()){const v=cache.get(t.key);if(v?.failed&&v.until<Date.now())cache.delete(t.key)}
+  trim();pump();
+  const ok=t=>{const v=cache.get(t.key);return v&&!v.failed?v:null},rows=[];
+  // Replace each coarse tile only once all its visible detail children are ready.
+  for(const p of base){const children=list.filter(t=>Math.floor(t.x/2**(z-baseZ))===p.x&&Math.floor(t.y/2**(z-baseZ))===p.y);
+   if(children.length&&children.every(ok)){for(const t of children)rows.push(ok(t))}
+   else if(ok(p))rows.push(ok(p));
+   else for(const t of children){const v=ok(t);if(v)rows.push(v)}
+  }
+  return {z,revision,rows,loading:list.some(t=>!cache.has(t.key)),failed:list.length>0&&list.every(t=>cache.get(t.key)?.failed)}
  }
  function clear(){wanted.clear();for(const c of pending.values())c.abort()}
  window.ATLAS_ROAD_OVERLAY={visible,decode,clear};
