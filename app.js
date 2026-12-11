@@ -8151,33 +8151,75 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   if(k==='arty'){ctx.moveTo(x+1.6,y);ctx.arc(x,y,1.6,0,Math.PI*2);ctx.fillStyle='#f0eee0';ctx.fill()}
   ctx.stroke()
  }
+
  let frontLabelCache=null;
- function frontLabels(){
-  const boxes=[],seen=new Set(),limit=W<700?10:24;
-  for(const w of S.wars||[]){if(!w.active||!w.lines?.length)continue;
-   const f=allocation(w),rows={[w.a]:personnelSync(w,w.a),[w.b]:personnelSync(w,w.b)},totals={[w.a]:forcesTotal(w,w.a),[w.b]:forcesTotal(w,w.b)};
-   for(const l of w.lines){if(boxes.length>=limit)return boxes;const line=l.boundary||l.p;if(line.length<2)continue;let best=null,bd=Infinity;
-    for(let i=1;i<line.length;i++){const a=project(line[i-1]),b=project(line[i]),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2;if(x<85||x>W-85||y<45||y>H-45)continue;const d=Math.hypot(x-W/2,y-H/2);if(d<bd){bd=d;best={x,y,a,b}}}
-    if(!best)continue;const {x,y,a,b}=best,dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1,nx=dy/len,ny=-dx/len,key=Math.floor(x/160)+'/'+Math.floor(y/100);if(seen.has(key))continue;seen.add(key);
-    for(const [side,sign] of [[w.a,1],[w.b,-1]]){const data=f.get(l.id)?.[side];if(!data)continue;let active=0,lost=0,replaced=0;const types=[];
-     for(const [k] of forceTypes){const r=rows[side][k],share=(data[k]||0)/Math.max(1,totals[side][k]||0),n=Math.round(r.active*share);active+=n;lost+=Math.round(r.dailyLost*share);replaced+=Math.round(r.dailyReplaced*share);if(n>0)types.push([k,n])}
-     const offset=12+Math.abs(nx)*84+Math.abs(ny)*22;boxes.push({x:clamp(x+nx*sign*offset,84,W-84),y:clamp(y+ny*sign*offset,24,H-24),side,active,lost,replaced,types})
+ function countryPersonnel(){
+  const out=new Map(),assigned=new Set(),get=id=>{if(!out.has(id))out.set(id,{active:0,lost:0,replaced:0});return out.get(id)};
+  for(const w of S.wars||[]){if(!w.active)continue;assigned.add(w.id);for(const side of [w.a,w.b]){const t=get(side),rows=personnelSync(w,side);for(const r of Object.values(rows)){t.active+=r.active;t.lost+=r.dailyLost;t.replaced+=r.dailyReplaced}}}
+  for(const g of S.companyGroups||[])if(!assigned.has(g.war))get(g.owner).active+=g.count*(personnelSize[g.type]||0);
+  for(const u of S.units||[])get(u.owner).active+=Math.max(0,(u.battalions||0)*(u.size||0));
+  return out
+ }
+ function buildFrontDisplay(){
+  const totals=countryPersonnel(),labels=[],icons=[],cells=new Set(),placed=new Set(),iconCells=new Map(),budget=W<700?240:650;
+  const pushIcon=(x,y,side,k,n)=>{
+   if(x<10||x>W-10||y<9||y>H-9||n<1)return;
+   const cell=Math.floor(x/22)+'/'+Math.floor(y/17),key=side+'/'+k+'/'+cell;
+   const prev=iconCells.get(key);if(prev){prev.n+=n;return}
+   if(icons.length>=budget)return;const o={x,y,side,k,n};iconCells.set(key,o);icons.push(o)
+  };
+  for(const w of S.wars||[]){
+   if(!w.active||!w.lines?.length)continue;
+   const local=allocation(w),attached=new Map(),anchors=[];
+   for(const g of S.companyGroups||[])if(g.war===w.id&&g.line){const key=g.line+'/'+g.owner+'/'+g.type;attached.set(key,(attached.get(key)||0)+g.count)}
+   for(const l of w.lines){
+    const line=l.p;if(line.length<2)continue;const data=local.get(l.id);if(!data)continue;
+    const bb=bounds(line),q0=project([bb[0],bb[3]]),q1=project([bb[2],bb[1]]);if(q1[0]<-130||q0[0]>W+130||q1[1]<-130||q0[1]>H+130)continue;
+    let best=null,bd=Infinity;const len=lineLength(line),pxLen=len*view.z;
+    if(pxLen<2)continue;
+    // Sample in geographic order, with a fixed screen-space density cap.
+    const steps=Math.min(800,Math.max(1,Math.ceil(pxLen/24)));
+    for(let i=0;i<steps;i++){
+     const t=(i+.5)/steps,p=sample(line,t),prev=sample(line,Math.max(0,t-.3/steps)),next=sample(line,Math.min(1,t+.3/steps)),n=normal(prev,next),q=project(p),nx=n[0],ny=-n[1];
+     if(q[0]>=58&&q[0]<=W-58&&q[1]>=34&&q[1]<=H-34){const d=Math.hypot(q[0]-W/2,q[1]-H/2);if(d<bd){bd=d;best={q,nx,ny,p}}}
+     if(view.z<6||q[0]<-110||q[0]>W+110||q[1]<-110||q[1]>H+110||icons.length>=budget)continue;
+     for(const [side,sign] of [[w.a,1],[w.b,-1]]){
+      const rows=w.personnel?.[side];for(let kidx=0;kidx<forceTypes.length;kidx++){
+       const k=forceTypes[kidx][0],nominal=Math.max(0,(data[side]?.[k]||0)-(attached.get(l.id+'/'+side+'/'+k)||0)),r=rows?.[k],nLive=Math.ceil(nominal*(r?.cap?r.active/r.cap:0));if(!nLive)continue;
+       const count=Math.floor((i+1)*nLive/steps)-Math.floor(i*nLive/steps);if(!count)continue;
+       const lane=18+kidx*16,offset=sign*lane,xx=q[0]+nx*offset,yy=q[1]+ny*offset;
+       pushIcon(xx,yy,side,k,count)
+      }
+     }
     }
+    if(best)anchors.push({...best,d:bd});
    }
-  }return boxes
+   anchors.sort((a,b)=>a.d-b.d);
+   for(const a of anchors){if(labels.length>=18)break;const {q,nx,ny}=a,key=Math.floor(q[0]/140)+'/'+Math.floor(q[1]/100);if(cells.has(key))continue;
+    // One national total per side per visible war, not a local company subtotal.
+    for(const [side,sign] of [[w.a,1],[w.b,-1]]){
+     if(placed.has(w.id+'/'+side))continue;const t=totals.get(side);if(!t)continue;
+     const offset=70+Math.abs(nx)*16,x=clamp(q[0]+nx*sign*offset,53,W-53),y=clamp(q[1]+ny*sign*offset,25,H-25);
+     labels.push({x,y,side,active:t.active,lost:t.lost,replaced:t.replaced});placed.add(w.id+'/'+side)
+    }cells.add(key);break
+   }
+  }
+  return {labels,icons}
  }
  function drawFrontPersonnel(){
-  if(!layers.front||!layers.units||view.z<4||W<170)return;
+  if(!layers.front||!layers.units||view.z<3||W<110)return;
   const key=[S.time,view.lon,view.lat,view.z,W,H,actor].join('/'),now=performance.now();
-  if(!frontLabelCache||frontLabelCache.world!==S||frontLabelCache.key!==key||now-frontLabelCache.at>350)frontLabelCache={world:S,key,at:now,boxes:frontLabels()};
-  const drawn=[];for(const b of frontLabelCache.boxes){let {x,y}=b;const col=color(b.side);if(drawn.some(p=>Math.abs(p.x-x)<166&&Math.abs(p.y-y)<42)){const alt=y+46<=H-24?y+46:y-46;if(alt<24||drawn.some(p=>Math.abs(p.x-x)<166&&Math.abs(p.y-alt)<42))continue;y=alt}drawn.push({x,y});ctx.fillStyle='#17252deb';ctx.fillRect(x-82,y-20,164,40);ctx.fillStyle=col;ctx.fillRect(x-82,y-20,3,40);
-   ctx.font='bold 11px system-ui';ctx.textAlign='left';ctx.fillStyle='#f3f2e7';ctx.fillText(num(b.active)+'명',x-75,y-7,66);
-   ctx.font='10px system-ui';ctx.fillStyle='#f0a090';ctx.fillText('−'+num(b.lost),x-6,y-7,41);ctx.fillStyle='#a4d2a0';ctx.fillText('+'+num(b.replaced),x+37,y-7,43);
-   let bx=x-69;for(const [k,n] of b.types){unitIcon(bx,y+8,k,col);ctx.font='9px system-ui';ctx.fillStyle='#f0eee0';ctx.fillText(n>=1000?(n/1000).toFixed(1)+'k':String(n),bx+11,y+11,22);bx+=40}
+  if(!frontLabelCache||frontLabelCache.world!==S||frontLabelCache.key!==key||now-frontLabelCache.at>500)frontLabelCache={world:S,key,at:now,...buildFrontDisplay()};
+  for(const o of frontLabelCache.icons){unitIcon(o.x,o.y,o.k,color(o.side));if(o.n>1){ctx.textAlign='center';ctx.textBaseline='alphabetic';ctx.font='bold 9px system-ui';ctx.strokeStyle='#26353a';ctx.lineWidth=2.5;ctx.strokeText(num(o.n),o.x,o.y-8);ctx.fillStyle='#f5f3e8';ctx.fillText(num(o.n),o.x,o.y-8)}}
+  const drawn=[];for(const b of frontLabelCache.labels){let {x,y}=b;const col=color(b.side);
+   if(drawn.some(p=>Math.abs(p.x-x)<105&&Math.abs(p.y-y)<37)){const alt=y+40<=H-25?y+40:y-40;if(alt<25||drawn.some(p=>Math.abs(p.x-x)<105&&Math.abs(p.y-alt)<37))continue;y=alt}drawn.push({x,y});
+   ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.strokeStyle='#203034';ctx.lineWidth=4;ctx.font='800 17px system-ui';const label=num(b.active);ctx.strokeText(label,x,y);ctx.fillStyle='#fff9e6';ctx.fillText(label,x,y);
+   ctx.font='bold 10px system-ui';ctx.lineWidth=3;const change='−'+num(b.lost)+'  +'+num(b.replaced);ctx.strokeText(change,x,y+15);ctx.fillStyle='#f1d3bf';ctx.fillText(change,x,y+15);
+   ctx.fillStyle=col;ctx.fillRect(x-19,y-14,38,2)
   }
  }
  function drawReserveCompanies(){
-  if(!layers.units)return;const bins=new Map(),grid=view.z<15?34:24;
+  if(!layers.units)return;const bins=new Map(),grid=view.z<15?34:view.z<70?24:15;
   for(const g of S.companyGroups){const p=project(window.atlasUnitPosition?.(g)||g.p);if(p[0]<-15||p[0]>W+15||p[1]<-15||p[1]>H+15)continue;const k=g.owner+'/'+g.type+'/'+Math.floor(p[0]/grid)+'/'+Math.floor(p[1]/grid);let m=bins.get(k);if(m){m.count+=g.count;m.selected||=selectedCompanies.has(g.id)}else bins.set(k,{p,owner:g.owner,type:g.type,count:g.count,selected:selectedCompanies.has(g.id)})}
   const offsets={inf:[-7,-5],armor:[7,-5],mech:[-7,7],arty:[7,7]};ctx.save();
   for(const m of bins.values()){const off=offsets[m.type]||[0,0],x=m.p[0]+off[0],y=m.p[1]+off[1];unitIcon(x,y,m.type,color(m.owner),m.selected);if(m.count>1){ctx.font='bold 9px system-ui';ctx.textAlign='center';ctx.strokeStyle='#24333a';ctx.lineWidth=2;ctx.strokeText(String(m.count),x,y-8);ctx.fillStyle='#fff';ctx.fillText(String(m.count),x,y-8)}}
