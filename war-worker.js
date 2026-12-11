@@ -7934,7 +7934,7 @@ const clip=vectorClip;
  }
  function takeGameCompany(g,w){
   g.autoWar=w.id;g.war=w.id;g.autoFollow=true;g.reserveHold=false;g.unplaced=false;
-  g.transferPending=true;g.status='집결 수송 대기';g.transferProgress=0;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
+  g.transferPending=true;g.transferSince=S.time;g.status='집결 수송 대기';g.transferProgress=0;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
  }
  function gameStance(w){
   w.stance??={};
@@ -8024,7 +8024,8 @@ const clip=vectorClip;
     if(!target&&g&&owns(g.p,side))target=g.p.slice();
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:(target||p).slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k],unplaced:!target};created.push(g)}
     g.role=duty.role;g.defenseLayer=duty.layer;g.war=w.id;g.frontAnchor=p.slice();g.autoTarget=target;g.corrected=false;delete g.deployAnchor;
-    if(!target){g.unplaced=true;g.line=null;g.status='배치 대기';continue}
+    if(!target){g.unplaced=!g.transferPending;g.line=null;g.status='배치 대기';continue}
+    if(g.transferPending)g.unplaced=false;
     g.line=l.id;
     if(g.isolated&&owns(g.p,side)){g.status='포위 상태';continue}
     if(g.transferPending){g.status='집결 수송 중';continue}
@@ -8069,8 +8070,11 @@ const clip=vectorClip;
  // The assembly route is part of the fictional sandbox state, not a second visual network.
  function updateRoadAssembly(w){
   for(const g of S.companyGroups){
-   if(g.autoWar!==w.id||!g.transferPending||g.unplaced||g.eliminated||!g.autoTarget)continue;
+   if(g.autoWar!==w.id||!g.transferPending||g.eliminated||!g.autoTarget)continue;
    const goal=g.autoTarget,stamp=S.occ.length+'/'+S.claims.length;
+   g.transferSince??=S.time;
+   // Missing fictional road coverage must not block a game entity forever. Abstract arrival, not a physical route.
+   if(!g.assemblyRoute&&S.time-g.transferSince>=4*86400000&&rawControl(goal)===g.owner&&!g.isolated){g.p=goal.slice();g.transferPending=false;g.status='추상 수송 완료';g.abstractArrival=true;continue}
    if(g.assemblyCheck!==stamp){g.assemblyCheck=stamp;delete g.assemblyRoute;g.transferProgress=0}
    if(!g.assemblyRoute){
     if(g.routeAttempt===stamp+'/'+goal.map(x=>x.toFixed(2)).join(','))continue;g.routeAttempt=stamp+'/'+goal.map(x=>x.toFixed(2)).join(',');
