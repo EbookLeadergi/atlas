@@ -8223,6 +8223,13 @@ const clip=vectorClip;
 const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
  let gameRoadCache=null;
+
+ function gameRoadCurve(a,b){
+  const len=dist(a.p,b.p),n=normal(a.p,b.p),steps=clamp(Math.ceil(len/.24),6,24),bend=Math.min(.085,len*.035),phase=((a.i*37+b.i*17)%19)/19*Math.PI*2,points=[a.p];
+  for(let i=1;i<steps;i++){const t=i/steps,base=lerp(a.p,b.p,t),v=bend*Math.sin(Math.PI*t)*(.60*Math.sin(t*Math.PI*3+phase)+.40*Math.sin(t*Math.PI*7+phase*.7));points.push([base[0]+n[0]*v,base[1]+n[1]*v])}
+  points.push(b.p);return points
+ }
+
  function gameRoadNetwork(){
   const stamp=[S.cities?.length,S.claims.length,JSON.stringify(S.base)].join('/');
   if(gameRoadCache?.world===S&&gameRoadCache.stamp===stamp)return gameRoadCache;
@@ -8236,7 +8243,7 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   function addEdge(a,b,tier){
    const key=[a.i,b.i].sort((a,b)=>a-b).join('/');if(keys.has(key)||dist(a.p,b.p)<.025)return false;
    // Decorative curves drawn from game nodes, not a representation of actual roads.
-   const mid=lerp(a.p,b.p,.5),n=normal(a.p,b.p),bend=Math.min(.13,dist(a.p,b.p)*.07),p=[a.p,[mid[0]+n[0]*bend,mid[1]+n[1]*bend],b.p];
+   const p=gameRoadCurve(a,b);
    keys.add(key);edges.push({a:a.i,b:b.i,tier,rail:tier===0,p,box:bounds(p)});return true
   }
   for(const [owner,list] of byOwner){
