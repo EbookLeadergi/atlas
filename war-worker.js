@@ -8003,23 +8003,38 @@ const clip=vectorClip;
 
  function syncAutoCompanies(w,move=false){
   const lines=(w.lines||[]).filter(l=>l.p?.length>1);if(!w.active||!lines.length)return;
-  const open=lines.filter(l=>!l.closed),deployment=open.length?open:lines,lengths=deployment.map(l=>Math.max(.00001,lineLength(l.p))),total=lengths.reduce((a,b)=>a+b,0),cum=[];let sum=0;for(const n of lengths)cum.push(sum+=n);
+  // Each connected game boundary is a valid placement component, including closed loops.
+  pocketUnits(w,lines);
+  const byLine=new Map(lines.map(l=>[l.id,l])),componentIndexes=new Map();
   const pools=new Map();for(const g of S.companyGroups)if(g.standing&&!g.autoWar&&!g.war&&!g.order&&!g.eliminated&&g.active>0){const key=g.owner+'/'+g.type;let row=pools.get(key);if(!row)pools.set(key,row=[]);row.push(g)}
   const existing=new Map();for(const g of S.companyGroups)if(g.autoWar===w.id){const key=g.owner+'/'+g.type;let row=existing.get(key);if(!row)existing.set(key,row=[]);row.push(g)}
-  const removed=new Set(),created=[],nearest=makeCompanyFrontIndex(lines),nearestOpen=makeCompanyFrontIndex(deployment),cache=new Map(),owns=(p,side)=>{const k=p[0].toFixed(6)+','+p[1].toFixed(6);if(!cache.has(k))cache.set(k,rawControl(p));return cache.get(k)===side};
+  const removed=new Set(),created=[],nearest=makeCompanyFrontIndex(lines),cache=new Map(),owns=(p,side)=>{const k=p[0].toFixed(6)+','+p[1].toFixed(6);if(!cache.has(k))cache.set(k,rawControl(p));return cache.get(k)===side};
   for(const [side,sign] of [[w.a,1],[w.b,-1]])for(let kidx=0;kidx<forceTypes.length;kidx++){
    const k=forceTypes[kidx][0],requested=Math.max(0,Math.floor(Number(w.forces[side][k])||0)),count=Math.min(AUTO_COMPANY_LIMIT,requested);
    if(requested>count){w.forces[side][k]=count;log('중대 편제 한도','병과별 최대 '+AUTO_COMPANY_LIMIT+'개 중대 · '+name(side),'시스템')}
    const row=existing.get(side+'/'+k)||[];
+   const deployment=lines.filter(l=>!l.closed||gamePocketSide(w,l)!==side),availableLines=deployment.length?deployment:lines;
+   const lengths=availableLines.map(l=>Math.max(.00001,lineLength(l.p))),total=lengths.reduce((a,b)=>a+b,0),cum=[];let sum=0;for(const n of lengths)cum.push(sum+=n);
+   // Stable component coverage for the fictional map; do not invent units or change combat values.
+   const closedComponents=availableLines.filter(l=>l.closed&&gamePocketSide(w,l)!==side);
+   if(!componentIndexes.has(side))componentIndexes.set(side,makeCompanyFrontIndex(availableLines));
+   const localIndex=componentIndexes.get(side);
    for(let i=count;i<row.length;i++){if(row[i].eliminated)removed.add(row[i].id);else releaseGameCompany(row[i])}
    for(let i=0;i<count;i++){
     let g=row[i];if(!g){const available=pools.get(side+'/'+k);while(available?.length){const candidate=available.pop();if(!candidate.autoWar){g=takeGameCompany(candidate,w);break}}if(!g&&w.rosterLimited){g=takeStoredCompany(side,k,w);if(g)created.push(g);else continue}}if(g&&(g.autoFollow===false||g.order||g.eliminated||g.active===0&&g.isolated))continue;
     const u=(i+.5)/Math.max(1,count),phase=sign===1?0:Math.PI,spread=u+.075*(Math.sin(u*Math.PI*4+phase)-Math.sin(phase))/(Math.PI*2),d=clamp(spread,0,1)*total;
     let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
-    let l=deployment[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1),p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
+    let l=availableLines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1);
+    const component=i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
+    if(component){l=component;t=(.19+kidx*.37)%1}
+    let p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
     const duty=gameCompanyRole(k,i),withdrawing=w.stance?.[side]==='withdraw',baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
     // Existing formations keep their own local anchor. They do not re-sort along the entire front every day.
-    if(g&&!g.transferPending&&(!g.unplaced||g.deployAnchor)){const near=(g.isolated||!open.length||g.deployAnchor?nearest:nearestOpen)(g.deployAnchor||g.frontAnchor||g.p);if(near){l=near.l;p=near.p;n=near.n}}
+    if(g&&!g.transferPending&&(!g.unplaced||g.deployAnchor)){
+     const trapped=g.isolated&&byLine.get(g.pocketLine);
+     if(trapped){const near=nearest(g.p);l=trapped;if(near?.l.id===trapped.id){p=near.p;n=near.n}else{p=sample(l.p,.5);n=normal(sample(l.p,.49),sample(l.p,.51))}}
+     else if(!component){const near=localIndex(g.deployAnchor||g.frontAnchor||g.p);if(near){l=near.l;p=near.p;n=near.n}}
+    }
     let target=friendlySlot(p,n,side,sign,lane,owns);
     if(!target&&g&&owns(g.p,side))target=g.p.slice();
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:(target||p).slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k],unplaced:!target};created.push(g)}
@@ -8027,7 +8042,7 @@ const clip=vectorClip;
     if(!target){g.unplaced=!g.transferPending;g.line=null;g.status='배치 대기';continue}
     if(g.transferPending)g.unplaced=false;
     g.line=l.id;
-    if(g.isolated&&owns(g.p,side)){g.status='포위 상태';continue}
+    if(g.isolated&&owns(g.p,side)){g.line=g.pocketLine||l.id;g.status='포위 상태';continue}
     if(g.transferPending){g.status='집결 수송 중';continue}
     if(g.isolated&&!owns(g.p,side)){g.status='포위 상태 · 위치 확인';continue}if(g.unplaced||!owns(g.p,side)){g.p=target.slice();g.unplaced=false;g.corrected=true;g.status='아군 영역 재배치';continue}
     if(!move||country(side)?.mode==='정지')continue;
@@ -8039,7 +8054,7 @@ const clip=vectorClip;
    }
   }
   if(removed.size)S.companyGroups=S.companyGroups.filter(g=>!removed.has(g.id));if(created.length)S.companyGroups.push(...created);
-  w.autoCompanySignature=autoSignature(w);w.companyPlacementVersion=3
+  w.autoCompanySignature=autoSignature(w);w.companyPlacementVersion=4
  }
 
  function updateCompanyStrength(w){
