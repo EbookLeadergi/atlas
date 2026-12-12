@@ -8072,6 +8072,7 @@ const clip=vectorClip;
    if(!g.transferPending||g.eliminated||g.surrendered||!g.autoTarget||g.isolated)continue;
    const goal=g.autoTarget,stamp=S.occ.length+'/'+S.claims.length;
    // Only the authored fictional sandbox graph is used; no straight-line arrival fallback.
+   if(g.assemblyGeometry!==3){delete g.assemblyRoute;delete g.routeAttempt;g.transferProgress=0;g.assemblyGeometry=3}
    if(g.assemblyCheck!==stamp){
     g.assemblyCheck=stamp;
     if(g.assemblyRoute&&!g.assemblyRoute.every((p,i)=>!i||gameDomesticSegment(g.owner,g.assemblyRoute[i-1],p))){
@@ -8088,10 +8089,12 @@ const clip=vectorClip;
     if(!route||route.length<3){g.status='가상 도로 연결 대기';continue}
     g.assemblyRoute=route;g.transferProgress=0;
    }
-   // Variable fictional playback duration, not a four-day deadline or real travel-time estimate.
-   const route=g.assemblyRoute,from=clamp(g.transferProgress||0,0,1),step=1/(1.5+Math.sqrt(route.length)*.55),to=Math.min(1,from+step);
-   const end=to>=1?Math.min(1,Math.max(1/24,Math.ceil((1-from)/step*24)/24)):1;
-   g.transferFrame={day:S.time,route,from,to,end};
+   // Game-only map length and staggered playback; not real military transport speeds.
+   const route=g.assemblyRoute,from=clamp(g.transferProgress||0,0,1),length=Math.max(.001,lineLength(route)),step=.40/length;
+   let h=2166136261;for(const c of g.id)h=Math.imul(h^c.charCodeAt(0),16777619);
+   const begin=from<1e-8?((h>>>0)%18)/24:0,to=Math.min(1,from+step*(1-begin));
+   const end=to>=1?Math.min(1,Math.max(begin+1/24,Math.ceil((begin+(1-from)/step)*24)/24)):1;
+   g.transferFrame={day:S.time,route,from,to,begin,end};
    g.transferProgress=to;g.p=sample(route,to).slice();
    g.status=to>=1?'집결 완료':'가상 도로 수송 중';
    if(to>=1){g.transferPending=false;g.autoTarget=g.p.slice();g.unplaced=false;delete g.assemblyRoute;delete g.assemblyCheck;delete g.abstractArrival}
@@ -8384,8 +8387,20 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
 
  let gameRoadCache=null;
 
+ // Smooth the existing fictional artwork without changing graph junction coordinates.
+ function fictionalRoadEdge(line,j){
+  const a=line[j-1],b=line[j],prev=line[Math.max(0,j-2)],next=line[Math.min(line.length-1,j+1)],len=dist(a,b);
+  if(len<1e-8)return [a,b];
+  const tangent=(p,q)=>{const dx=q[0]-p[0],dy=q[1]-p[1],d=Math.hypot(dx,dy)||1;return [dx/d,dy/d]};
+  const u=tangent(prev,b),v=tangent(a,next),m=Math.min(len*.65,.12),out=[a];
+  for(const t of [.25,.5,.75]){
+   const t2=t*t,t3=t2*t,h00=2*t3-3*t2+1,h10=t3-2*t2+t,h01=-2*t3+3*t2,h11=t3-t2;
+   out.push([h00*a[0]+h10*m*u[0]+h01*b[0]+h11*m*v[0],h00*a[1]+h10*m*u[1]+h01*b[1]+h11*m*v[1]]);
+  }
+  out.push(b);return out
+ }
  function gameRoadNetwork(){
-  const stamp=[S.claims.length,JSON.stringify(S.base),S.cities?.length].join('/');
+  const stamp=[3,S.claims.length,JSON.stringify(S.base),S.cities?.length].join('/');
   if(gameRoadCache?.world===S&&gameRoadCache.stamp===stamp&&gameRoadCache.claims===S.claims)return gameRoadCache;
   const nodes=[],edges=[],byOwner=new Map(),ownerEdges=new Map(),keys=new Set(),pointMap=new Map();
   function node(p){
@@ -8397,8 +8412,9 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
    for(let j=1;j<line.length;j++){
     const a=node(line[j-1]),b=node(line[j]);if(!a||!b||a.owner!==b.owner||a===b)continue;
     const key=Math.min(a.i,b.i)+'/'+Math.max(a.i,b.i);if(keys.has(key))continue;
-    if(legal(lerp(a.p,b.p,.25))!==a.owner||legal(lerp(a.p,b.p,.5))!==a.owner||legal(lerp(a.p,b.p,.75))!==a.owner)continue;
-    keys.add(key);const p=[a.p,b.p],e={a:a.i,b:b.i,tier,rail:false,p,box:bounds(p)};edges.push(e);
+    const p=fictionalRoadEdge(line,j);
+    if(p.slice(1,-1).some(q=>legal(q)!==a.owner))continue;
+    keys.add(key);const e={a:a.i,b:b.i,tier,rail:false,p,box:bounds(p)};edges.push(e);
     let list=ownerEdges.get(a.owner);if(!list)ownerEdges.set(a.owner,list=[]);list.push(e);
    }
   }
