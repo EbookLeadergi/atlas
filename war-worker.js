@@ -13,14 +13,15 @@ const geographyEngine=(()=>{  const bboxCache=new WeakMap(), geoBins=new Map();
   const intersects=(a,b)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
   const key=(x,y)=>`${x}:${y}`, bin=p=>key(Math.floor(p[0]/4),Math.floor(p[1]/4));
   function addBin(map,b,o){for(let x=Math.floor(b[0]/4);x<=Math.floor(b[2]/4);x++)for(let y=Math.floor(b[1]/4);y<=Math.floor(b[3]/4);y++){const k=key(x,y);if(!map.has(k))map.set(k,[]);map.get(k).push(o)}}
-  function reindex(){geoBins.clear();for(const g of G.countries)for(const poly of g.polys){if(!poly[0]?.length)continue;let b=boxOf(poly[0]);addBin(geoBins,b,{g,poly,b})}}
+  function reindex(){geoBins.clear();geoPointCache.clear();for(const g of G.countries)for(const poly of g.polys){if(!poly[0]?.length)continue;let b=boxOf(poly[0]);addBin(geoBins,b,{g,poly,b})}}
   function isIn(p,poly){return poly[0]?.length&&insideBox(p,boxOf(poly[0]))&&ringContains(p,poly[0])&&!poly.slice(1).some(r=>insideBox(p,boxOf(r))&&ringContains(p,r))}
-  function geography(p){for(const o of geoBins.get(bin(p))||[])if(insideBox(p,o.b)&&isIn(p,o.poly))return o.g;return null}
+  const geoPointCache=new Map();let geoPointSource=null;
+  function geography(p){if(geoPointSource!==G.countries){geoPointSource=G.countries;geoPointCache.clear()}const k=p[0]+','+p[1];if(geoPointCache.has(k))return geoPointCache.get(k);let g=null;for(const o of geoBins.get(bin(p))||[])if(insideBox(p,o.b)&&isIn(p,o.poly)){g=o.g;break}if(geoPointCache.size>=24000)geoPointCache.clear();geoPointCache.set(k,g);return g}
   function indexAt(p,arr,index){if(index.source!==arr||index.len>arr.length){index.source=arr;index.len=0;index.bins=new Map()}for(let i=index.len;i<arr.length;i++)for(const poly of arr[i].polys||[]){if(poly[0]?.length)addBin(index.bins,boxOf(poly[0]),{i,poly})}index.len=arr.length;const list=index.bins.get(bin(p))||[];for(let i=list.length-1;i>=0;i--)if(isIn(p,list[i].poly))return arr[list[i].i];return null}
   if(G.countries.length)reindex();
   contains=(p,polys)=>polys.some(poly=>isIn(p,poly));
   legal=function(p){let g=geography(p);if(!g)return null;return indexAt(p,S.claims,claimIndex)?.owner??S.base[g.id]??null};
-  control=function(p){if(!geography(p))return null;const o=indexAt(p,S.occ,occIndex);return o?.owner||legal(p)};
+  control=function(p){const g=geography(p);if(!g)return null;const o=indexAt(p,S.occ,occIndex);return o?.owner||(indexAt(p,S.claims,claimIndex)?.owner??S.base[g.id]??null)};
 
   const riverIndex=new Map();
   function indexRivers(){riverIndex.clear();for(let ri=0;ri<G.rivers.length;ri++){const l=G.rivers[ri];for(let i=1;i<l.length;i++){const a=l[i-1],b=l[i],bounds=[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];addBin(riverIndex,bounds,{a,b,bounds})}}}
@@ -7775,7 +7776,7 @@ const clip=vectorClip;
  }
 
  // ATLAS 4.1: vector territory is authoritative; lines are derived topology.
- function lineLength(l){return l.slice(1).reduce((a,p,i)=>a+dist(p,l[i]),0)}
+ const lineLengthCache=new WeakMap();function lineLength(l){let n=lineLengthCache.get(l);if(n!==undefined)return n;n=0;for(let i=1;i<l.length;i++)n+=dist(l[i-1],l[i]);lineLengthCache.set(l,n);return n}
  function areaRing(r){let a=0;for(let i=1;i<r.length;i++)a+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return a/2}
  function lineBounds(lines,pad=.30){const b=[Infinity,Infinity,-Infinity,-Infinity];for(const l of lines)for(const p of l.p){b[0]=Math.min(b[0],p[0]);b[1]=Math.min(b[1],p[1]);b[2]=Math.max(b[2],p[0]);b[3]=Math.max(b[3],p[1])}return b.every(Number.isFinite)?[b[0]-pad,b[1]-pad,b[2]+pad,b[3]+pad]:null}
  const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
@@ -7821,7 +7822,7 @@ const clip=vectorClip;
   for(const e of edges)if(!e.used){const l=trace(e);if(l)lines.push(l)}
   return lines
  }
- function projection(p,a,b){const x=b[0]-a[0],y=b[1]-a[1],t=clamp(((p[0]-a[0])*x+(p[1]-a[1])*y)/(x*x+y*y||1),0,1);return{t,d:dist(p,lerp(a,b,t))}}
+ function projection(p,a,b){const x=b[0]-a[0],y=b[1]-a[1],t=clamp(((p[0]-a[0])*x+(p[1]-a[1])*y)/(x*x+y*y||1),0,1);return{t,d:Math.hypot(p[0]-(a[0]+x*t),p[1]-(a[1]+y*t))}}
  function remapOrders(w,oldLines,newLines){
   const result=[];
   for(const o of w.orders){const old=oldLines.find(l=>l.id===o.line);if(!old||!o.targets?.length)continue;
@@ -8005,7 +8006,7 @@ const clip=vectorClip;
   const lines=(w.lines||[]).filter(l=>l.p?.length>1);if(!w.active||!lines.length)return;
   // Each connected game boundary is a valid placement component, including closed loops.
   pocketUnits(w,lines);
-  const byLine=new Map(lines.map(l=>[l.id,l])),componentIndexes=new Map();
+  const byLine=new Map(lines.map(l=>[l.id,l])),componentIndexes=new Map(),componentPlans=new Map();
   const pools=new Map();for(const g of S.companyGroups)if(g.standing&&!g.autoWar&&!g.war&&!g.order&&!g.eliminated&&g.active>0){const key=g.owner+'/'+g.type;let row=pools.get(key);if(!row)pools.set(key,row=[]);row.push(g)}
   const existing=new Map();for(const g of S.companyGroups)if(g.autoWar===w.id){const key=g.owner+'/'+g.type;let row=existing.get(key);if(!row)existing.set(key,row=[]);row.push(g)}
   const removed=new Set(),created=[],nearest=makeCompanyFrontIndex(lines),cache=new Map(),owns=(p,side)=>{const k=p[0].toFixed(6)+','+p[1].toFixed(6);if(!cache.has(k))cache.set(k,rawControl(p));return cache.get(k)===side};
@@ -8013,10 +8014,7 @@ const clip=vectorClip;
    const k=forceTypes[kidx][0],requested=Math.max(0,Math.floor(Number(w.forces[side][k])||0)),count=Math.min(AUTO_COMPANY_LIMIT,requested);
    if(requested>count){w.forces[side][k]=count;log('중대 편제 한도','병과별 최대 '+AUTO_COMPANY_LIMIT+'개 중대 · '+name(side),'시스템')}
    const row=existing.get(side+'/'+k)||[];
-   const deployment=lines.filter(l=>!l.closed||gamePocketSide(w,l)!==side),availableLines=deployment.length?deployment:lines;
-   const lengths=availableLines.map(l=>Math.max(.00001,lineLength(l.p))),total=lengths.reduce((a,b)=>a+b,0),cum=[];let sum=0;for(const n of lengths)cum.push(sum+=n);
-   // Stable component coverage for the fictional map; do not invent units or change combat values.
-   const closedComponents=availableLines.filter(l=>l.closed&&gamePocketSide(w,l)!==side);
+   let plan=componentPlans.get(side);if(!plan){const deployment=lines.filter(l=>!l.closed||gamePocketSide(w,l)!==side),availableLines=deployment.length?deployment:lines;const lengths=availableLines.map(l=>Math.max(.00001,lineLength(l.p))),total=lengths.reduce((a,b)=>a+b,0),cum=[];let sum=0;for(const n of lengths)cum.push(sum+=n);const closedComponents=availableLines.filter(l=>l.closed&&gamePocketSide(w,l)!==side);plan={availableLines,lengths,total,cum,closedComponents};componentPlans.set(side,plan)}const {availableLines,lengths,total,cum,closedComponents}=plan;
    if(!componentIndexes.has(side))componentIndexes.set(side,makeCompanyFrontIndex(availableLines));
    const localIndex=componentIndexes.get(side);
    for(let i=count;i<row.length;i++){if(row[i].eliminated)removed.add(row[i].id);else releaseGameCompany(row[i])}
@@ -8269,15 +8267,15 @@ const clip=vectorClip;
   return {pressure:(a-b)/Math.max(.001,a+b),move,defenseBonus}
  }
 
- function sectorModel(w,l){
+ function sectorModel(w,l,groupIndex){
   const line=l.p,len=Math.max(.001,lineLength(line)),count=clamp(Math.ceil(len/.24),1,100),closed=!!l.closed;
   const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count));
   const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),anti=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
-  for(const g of S.companyGroups){
+  for(const g of (groupIndex?groupIndex.get(l.id)||[]:S.companyGroups)){
    if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
    const active=g.active??personnelSize[g.type];if(active<=0||g.eliminated||g.surrendered||g.order?.kind==='landing'&&!rawControl(g.p))continue;
    const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor&&dist(g.p,g.frontAnchor)<.20?g.frontAnchor:g.p;
-   let idx=0,best=Infinity;for(let j=0;j<count;j++){const d=dist(anchor,centers[j]);if(d<best){idx=j;best=d}}
+   let idx=0,best2=Infinity;for(let j=0;j<count;j++){const dx=anchor[0]-centers[j][0],dy=anchor[1]-centers[j][1],d=dx*dx+dy*dy;if(d<best2){idx=j;best2=d}}const best=Math.sqrt(best2);
    const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
    const strength=active/personnelSize[g.type]*(.35+.65*(g.supply??1)),factor=clamp(1-best/(reach*2),.5,1);
    if(role==='guard'||role==='reserve'){guards[idx][g.owner]+=strength*factor*branchProfile[g.type].power;if(g.type==='td'||g.type==='at')anti[idx][g.owner]+=strength*factor;continue}
@@ -8331,7 +8329,7 @@ const clip=vectorClip;
  }
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
-  const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l);updateGameSieges(w,model);
+  const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
   const lengths=[0];for(let i=1;i<old.length;i++)lengths.push(lengths[i-1]+dist(old[i-1],old[i]));
   const total=lengths[lengths.length-1]||1;
   for(let i=0;i<old.length;i++){
@@ -8395,7 +8393,7 @@ const clip=vectorClip;
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
  const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);if(mobilizationDay(w,lines))continue;gameCityState(w);updateRoadAssembly(w);if(settleMinorPockets(w,lines))lines=w.lines;if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);if(settleMinorPockets(w,lines))lines=w.lines;w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const l of lines)advance(w,l,working,forces,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
  let gameRoadCache=null;
 
