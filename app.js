@@ -172,7 +172,7 @@ setInterval(()=>clockPulse(performance.now()),10);new ResizeObserver(resize).obs
   function seeded(f,i,day){let h=2166136261;for(const c of `${f.id}/${i}/${day}`){h=Math.imul(h^c.charCodeAt(0),16777619)}return ((h^(h>>>16))>>>0)/4294967296}
   function permitted(f,p){if(!geography(p))return false;const c=control(p);return !c||c===f.owner||allied(c,f.owner)||c===f.enemyOwner||allied(c,f.enemyOwner)}
   function permittedStep(f,a,b){return [.2,.4,.6,.8,1].every(t=>permitted(f,lerp(a,b,t)))}
-  function paint(f,a,b,c,d){const center=lerp(lerp(a,b,.5),lerp(c,d,.5),.5);const orig=legal(center),cur=control(center);if(!geography(center)||!permitted(f,center))return false;
+  function paint(f,a,b,c,d){if((S.wars||[]).some(w=>w.active&&((w.a===f.owner&&w.b===f.enemyOwner)||(w.b===f.owner&&w.a===f.enemyOwner))))return false;const center=lerp(lerp(a,b,.5),lerp(c,d,.5),.5);const orig=legal(center),cur=control(center);if(!geography(center)||!permitted(f,center))return false;
     const owner=f.kind==='후퇴'?f.enemyOwner:(allied(orig,f.owner)&&orig!==f.owner?null:f.owner);
     if(f.kind==='후퇴'&&cur!==f.owner)return false;
     if(f.kind!=='후퇴'&&(cur===f.owner||allied(cur,f.owner)))return false;
@@ -8216,8 +8216,8 @@ return (function wrapper(L){
  // Stable visual company placement: verify actual control, never infer ownership from line orientation.
  function companyTerritory(p,side){return rawControl(p)===side}
  function makeCompanyFrontIndex(lines){
-  const size=.2,bins=new Map(),edges=[];for(const l of lines)for(let i=1;i<l.p.length;i++){const a=l.p[i-1],b=l.p[i],e={l,a,b,i};edges.push(e);for(let x=Math.floor(Math.min(a[0],b[0])/size);x<=Math.floor(Math.max(a[0],b[0])/size);x++)for(let y=Math.floor(Math.min(a[1],b[1])/size);y<=Math.floor(Math.max(a[1],b[1])/size);y++){const k=x+','+y;let row=bins.get(k);if(!row)bins.set(k,row=[]);row.push(e)}}
-  return p=>{let best=null,bd=Infinity;const seen=new Set(),x=Math.floor(p[0]/size),y=Math.floor(p[1]/size);function check(e){if(seen.has(e))return;seen.add(e);const r=projection(p,e.a,e.b);if(r.d<bd){bd=r.d;best={l:e.l,p:lerp(e.a,e.b,r.t),n:normal(e.a,e.b),d:r.d,index:e.i-1+(r.t>=.5?1:0)}}}
+  const size=.2,bins=new Map(),edges=[];for(const l of lines){const total=lineLength(l.p)||1;let offset=0;for(let i=1;i<l.p.length;i++){const a=l.p[i-1],b=l.p[i],length=dist(a,b),e={l,a,b,i,offset,length,total};offset+=length;edges.push(e);for(let x=Math.floor(Math.min(a[0],b[0])/size);x<=Math.floor(Math.max(a[0],b[0])/size);x++)for(let y=Math.floor(Math.min(a[1],b[1])/size);y<=Math.floor(Math.max(a[1],b[1])/size);y++){const k=x+','+y;let row=bins.get(k);if(!row)bins.set(k,row=[]);row.push(e)}}}
+  return p=>{let best=null,bd=Infinity;const seen=new Set(),x=Math.floor(p[0]/size),y=Math.floor(p[1]/size);function check(e){if(seen.has(e))return;seen.add(e);const r=projection(p,e.a,e.b);if(r.d<bd){bd=r.d;best={l:e.l,p:lerp(e.a,e.b,r.t),n:normal(e.a,e.b),d:r.d,index:e.i-1+(r.t>=.5?1:0),fraction:clamp((e.offset+e.length*r.t)/e.total,0,1)}}}
    for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)for(const e of bins.get(i+','+j)||[])check(e);
    if(!best||bd>size*.85)for(const e of edges)check(e);return best}
  }
@@ -8239,17 +8239,17 @@ return (function wrapper(L){
    const lookup=makeCompanyFrontIndex(available),slots=new Map(),rows=[];
    for(const l of available){
     const count=Math.min(24,Math.max(1,Math.ceil((l.p.length-1)/8))),row=[];
-    for(let i=0;i<count;i++){const index=Math.min(l.p.length-1,Math.round((i+.5)/count*(l.p.length-1)));const slot={line:l.id,index,anchor:l.p[index].slice(),count:0,pending:0};row.push(slot);rows.push(slot)}
+    for(let i=0;i<count;i++){const fraction=(i+.5)/count;const slot={line:l.id,index:i,anchor:sample(l.p,fraction).slice(),count:0,pending:0};row.push(slot);rows.push(slot)}
     slots.set(l.id,row)
    }
-   function slotAt(p){const n=lookup(p);if(!n)return null;const row=slots.get(n.l.id);return {slot:row[Math.min(row.length-1,Math.floor(n.index/Math.max(1,n.l.p.length-1)*row.length))],distance:n.d}}
+   function slotAt(p){const n=lookup(p);if(!n)return null;const row=slots.get(n.l.id);return {slot:row[Math.min(row.length-1,Math.floor(n.fraction*row.length))],distance:n.d}}
    const candidates=[];
    for(const g of groups){
     if(g.owner!==side||g.autoWar!==w.id||g.eliminated||g.surrendered||g.transferPending||g.unplaced||g.isolated||g.autoFollow===false||g.order||!(g.active>0))continue;
     const here=slotAt(g.p),role=g.role||branchRole[g.type];
     if(g.atlasCoverageJob){
      const dest=slotAt(g.atlasCoverageJob.anchor);
-     if(dest&&dest.distance<.20){dest.slot.pending++;continue}
+     if(dest&&dest.distance<.20){dest.slot.pending++;if(here&&here.distance<.20&&here.slot!==dest.slot)here.slot.count++;continue}
      delete g.atlasCoverageJob;
     }
     if(here&&here.distance<.20&&!g.unplaced)here.slot.count++;
@@ -8553,7 +8553,13 @@ return (function wrapper(L){
  function forcePower(w,side,f=forcesTotal(w,side)){return forceTypes.reduce((n,[k])=>n+(f[k]||0)*branchProfile[k].power,0)*(w.power?.[side]??100)/300}
  function forceHTML(w,side,prefix){const arrived=S.companyGroups.filter(g=>g.owner===side&&(g.autoWar===w.id||g.war===w.id)&&!g.transferPending&&!g.unplaced&&!g.eliminated&&g.active>0&&g.line),enroute=S.companyGroups.filter(g=>g.autoWar===w.id&&g.owner===side&&g.transferPending),gathering=w.mobilization?.phase==='assembly',supply=w.supplyStats?.[side],f=w.forces[side],target=gathering?w.mobilization.targets[side]:f,all=forcesTotal(w,side),r=personnelSync(w,side),sum=k=>Object.values(r).reduce((n,v)=>n+v[k],0);return '<div class="force-side"><b>'+esc(name(side))+'</b><span class="force-total">'+num(totalForce(all))+' 중대</span><div style="clear:both;font-size:12px;padding-top:6px">'+(gathering?'집결 '+num(arrived.length)+' / '+num(totalForce(target))+' 중대 · 목표 병력 '+num(forceTypes.reduce((n,[k])=>n+target[k]*personnelSize[k],0))+'명<br>':'')+'전선 배속 현역 '+num(sum('active'))+'명 / 정원 '+num(sum('cap'))+'명<br>전선 도착 <span data-assembly-war="'+esc(w.id)+'" data-assembly-side="'+esc(side)+'" data-assembly-kind="count">'+num(arrived.length)+'</span>중대 · <span data-assembly-war="'+esc(w.id)+'" data-assembly-side="'+esc(side)+'">'+num(arrived.reduce((n,g)=>n+g.active,0))+'</span>명<br>'+(w.mobilization?.rosterStatus?.shortfall?.[side]?'미생성 편제 '+num(w.mobilization.rosterStatus.shortfall[side])+'중대<br>':'')+'국가 전체 현역 '+num(countryPersonnel().get(side)?.active||0)+'명 / 예비 '+num(sum('reserve'))+'명<br>'+(supply?'보급 '+Math.round(supply.average*100)+'% · 연결 '+num(supply.supplied)+'명 / 단절 '+num(supply.cut)+'명 · 추상 보급'+(supply.unknown?' · 도로 정보 미확인 '+num(supply.unknown)+'명':'')+'<br>':'')+(w.roleStats?.[side]?'후방 방어 '+num(w.roleStats[side].guard+w.roleStats[side].reserve)+' · 포격 지원 '+num(w.roleStats[side].shots)+'중대<br>':'')+(enroute.length?'게임 수송 대기열 '+num(enroute.length)+'중대<br>':'')+(w.stance?.[side]==='withdraw'?'전략적 후퇴 상태<br>':'')+'당일 −'+num(sum('dailyLost'))+' / +'+num(sum('dailyReplaced'))+' · 누적 전사 '+num(sum('lost'))+' / 보충 '+num(sum('replaced'))+'</div>'+forceTypes.map(([key,label,role])=>'<div class="force-row"><span>'+label+'<small>'+role+' · '+num(r[key].active)+'/'+num(r[key].cap)+'명'+(all[key]!==f[key]?' · 독립 추가 '+num(all[key]-f[key])+'중대':'')+'</small></span><input aria-label="'+label+' 기본 자동 중대 수" type="number" min="0" max="2000" step="1" id="'+prefix+key+'" value="'+target[key]+'"></div>').join('')+'</div>'}
  const currentWar=()=>{state();return S.wars.find(w=>w.id===selectedWar&&countriesOf(w).includes(actor))||S.wars.find(w=>w.active&&countriesOf(w).includes(actor))||S.wars.find(w=>countriesOf(w).includes(actor))};
- function quad(a,b,c,d){const r=[a,b,d,c,a];let area=0;for(let i=1;i<r.length;i++)area+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return Math.abs(area)>1e-12?[[r]]:null}
+ function quad(a,b,c,d){
+  const r=[a,b,d,c,a];if(r.some(p=>!p.every(Number.isFinite)))return null;
+  const orient=(p,q,z)=>(q[0]-p[0])*(z[1]-p[1])-(q[1]-p[1])*(z[0]-p[0]);
+  const crosses=(p,q,u,v)=>orient(p,q,u)*orient(p,q,v)<0&&orient(u,v,p)*orient(u,v,q)<0;
+  if(crosses(a,b,d,c)||crosses(b,d,c,a))return null;
+  let area=0;for(let i=1;i<r.length;i++)area+=orient(a,r[i-1],r[i]);return Math.abs(area)>1e-12?[[r]]:null
+ }
  function valid(p,q,w,side){const enemy=side===w.a?w.b:w.a;for(const t of [.1,.25,.5,.75,1]){const c=rawControl(lerp(p,q,t));if(c!==enemy&&c!==side)return false}return true}
 
  // Abstract game sectors: a persistent company's actual coordinate determines its influence.
@@ -9273,7 +9279,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  // A real UI/viewport redraw takes precedence over playback; automatic frame rendering does not call draw().
  const ordinary=draw;draw=function(){if(current){if(current.camera===camera()&&current.world===S&&tool==='select'&&!fingers.size&&!window.atlasNavigating)return;finish(false)}ordinary()};
 })();
-;(()=>{const build='6.19.27';window.atlasBuild=build;const brand=document.querySelector('.brand small');if(brand)brand.textContent='WORLD HISTORY SANDBOX / '+build;if(typeof Worker!=='function'){const badge=document.createElement('span');badge.id='worker-status';badge.textContent='호환 계산 모드';document.querySelector('.footer')?.append(badge);return}const syncTick=tick,oldSnapshot=snapshot;let worker=null,ready=false,epoch=0,workerEpoch=-1,sequence=0,inFlight=null,geo=null,world=null,disabled=false,manual=false,lastPanel=0,queuedResult=null,averageMs=0;
+;(()=>{const build='6.19.28';window.atlasBuild=build;const brand=document.querySelector('.brand small');if(brand)brand.textContent='WORLD HISTORY SANDBOX / '+build;if(typeof Worker!=='function'){const badge=document.createElement('span');badge.id='worker-status';badge.textContent='호환 계산 모드';document.querySelector('.footer')?.append(badge);return}const syncTick=tick,oldSnapshot=snapshot;let worker=null,ready=false,epoch=0,workerEpoch=-1,sequence=0,inFlight=null,geo=null,world=null,disabled=false,manual=false,lastPanel=0,queuedResult=null,averageMs=0;
 const status=document.createElement('span');status.id='worker-status';status.textContent='계산 엔진 연결 중';document.querySelector('.footer')?.append(status);
 function invalidate(){epoch++;workerEpoch=-1;window.atlasAnimation?.finish();}
 snapshot=function(){invalidate();oldSnapshot()};
