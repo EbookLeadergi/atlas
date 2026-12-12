@@ -7851,11 +7851,12 @@ const clip=vectorClip;
  }
  function compactWar(w){
   // Coalesce consecutive vector edits from this war, preserving edit chronology.
-  let i=S.occ.length;while(i>0&&S.occ[i-1].warId===w.id)i--;
-  if(S.occ.length-i<48)return;
+  // Compact bounded suffixes instead of periodically replaying a large history.
+  const end=S.occ.length;let i=end;while(i>0&&end-i<12&&S.occ[i-1].warId===w.id&&!S.occ[i-1].compactBlock)i--;
+  if(end-i<12)return;
   const groups=new Map();try{
    for(const o of S.occ.slice(i)){for(const [owner,p] of groups)if(owner!==o.owner)groups.set(owner,subtract(p,o.polys));groups.set(o.owner,union(groups.get(o.owner)||[],o.polys))}
-   S.occ=S.occ.slice(0,i).concat([...groups].filter(([_,p])=>p.length).map(([owner,polys])=>({owner,polys,warVector:true,warId:w.id})))
+   S.occ=S.occ.slice(0,i).concat([...groups].filter(([_,p])=>p.length).map(([owner,polys])=>({owner,polys,warVector:true,warId:w.id,compactBlock:true})))
   }catch(e){w.geometryError=String(e.message||e)}
  }
  function reconcile(w,previous,box,working){
@@ -8355,6 +8356,7 @@ const clip=vectorClip;
   const groups={[w.a]:[],[w.b]:[]};
   // Sweep from the true contact boundary, not its simplified control curve.
   // This prevents thin artificial slivers being stranded between old territory and the new line.
+  if(!moved.some(Boolean))return 0;
   const exact=l.boundary?.length>=2?l.boundary:old,animFrom=[],animTo=[];
   const cum=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
   const ot=cum(old),et=exact===old?ot:cum(exact);
@@ -8393,7 +8395,7 @@ const clip=vectorClip;
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
  const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);if(mobilizationDay(w,lines))continue;gameCityState(w);updateRoadAssembly(w);if(settleMinorPockets(w,lines))lines=w.lines;if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);if(settleMinorPockets(w,lines))lines=w.lines;w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=timedPhase('도형',()=>commitBatch(w,batch,working));if(w.stats.changes){timedPhase('정리',()=>compactWar(w));timedPhase('경계',()=>reconcile(w,lines,entry?.box||beforeBox,working))}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
  let gameRoadCache=null;
 
@@ -8417,5 +8419,5 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   }
  }
 
-let epoch=-1,turnMotion=[];
-self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];legacyTick();warTurn();let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
+let epoch=-1,turnMotion=[],phaseMetrics={};function timedPhase(k,fn){const t=performance.now();try{return fn()}finally{phaseMetrics[k]=(phaseMetrics[k]||0)+performance.now()-t}}
+self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
