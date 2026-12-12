@@ -8080,6 +8080,17 @@ const clip=vectorClip;
    if(to>=1){g.p=g.autoTarget.slice();g.transferPending=false;g.unplaced=false;delete g.abstractArrival}
   }
  }
+ // Game roster validation: uncreated slots cannot be counted as waiting objects.
+ function gameAssemblyStatus(w,groups){
+  const assigned={[w.a]:0,[w.b]:0},got={[w.a]:0,[w.b]:0},waiting={[w.a]:0,[w.b]:0},shortfall={[w.a]:0,[w.b]:0};
+  for(const g of groups){
+   if(g.autoWar!==w.id||!(g.owner in assigned)||g.eliminated||g.surrendered||!(g.active>0))continue;
+   assigned[g.owner]++;
+   if(!g.transferPending&&!g.unplaced&&g.line)got[g.owner]++;else waiting[g.owner]++;
+  }
+  for(const side of [w.a,w.b])shortfall[side]=Math.max(0,totalForce(w.mobilization.targets[side])-assigned[side]);
+  return {assigned,got,waiting,shortfall,complete:got[w.a]+got[w.b]>0&&waiting[w.a]+waiting[w.b]===0}
+ }
  function mobilizationDay(w,lines){
   const m=w.mobilization;if(!m||m.phase!=='assembly')return false;
   delete m.duration;
@@ -8089,11 +8100,10 @@ const clip=vectorClip;
   syncAutoCompanies(w,false);updateRoadAssembly(w);supplyTick(w);
   for(const side of [w.a,w.b]){const rows=personnelSync(w,side);for(const r of Object.values(rows)){r.reserve=Math.max(r.reserve,Math.floor(r.cap*(m.reserveRatio?.[side]??.5)));r.dailyLost=0;r.dailyReplaced=0}}
   updateCompanyStrength(w);
-  const got={[w.a]:0,[w.b]:0};
-  for(const g of S.companyGroups)if(g.autoWar===w.id&&!g.transferPending&&!g.unplaced&&!g.eliminated&&g.active>0&&g.line)got[g.owner]++;
-  const complete=[w.a,w.b].every(side=>got[side]>=totalForce(m.targets[side]));
+  const status=gameAssemblyStatus(w,S.companyGroups);m.rosterStatus=status;
+  const complete=status.complete;
   w.stats={front:lines.length,changes:0,losses:0};
-  if(complete){m.phase='combat';log('집결 완료',name(w.a)+' / '+name(w.b)+' · 모든 목표 중대 도착','전쟁')}
+  if(complete){m.phase='combat';log('집결 완료',name(w.a)+' / '+name(w.b)+' · 실제 배속 중대 도착'+(status.shortfall[w.a]+status.shortfall[w.b]?' · 미생성 편제 별도 집계':''),'전쟁')}
   return true
  }
 
@@ -8283,10 +8293,11 @@ const clip=vectorClip;
   if(v.a+v.b<=1e-9)return {sign:0,step:0};
   // Compare the two abstract attack/defense outcomes instead of treating attack and defense equally.
   const a=gameCombatModifiers(v,1),b=gameCombatModifiers(v,-1);
-  const sign=a.pressure>.10&&autoA&&v.frontA>.001?1:b.pressure>.10&&autoB&&v.frontB>.001?-1:0;
+  const sign=a.pressure>.07&&autoA&&v.frontA>.001?1:b.pressure>.07&&autoB&&v.frontB>.001?-1:0;
   if(!sign)return {sign:0,step:0,defense:true};
-  const m=sign===1?a:b,gap=clamp((m.pressure-.10)/.90,0,1),mob=sign===1?v.mobA:v.mobB,front=sign===1?v.frontA:v.frontB;
-  const tempo=1+2*gap*gap;return {sign,step:(.0015*gap+.024*gap*gap)*clamp(mob,.6,1.65)*clamp(front/1.2,.15,1)*m.move*tempo}
+  const m=sign===1?a:b,gap=clamp((m.pressure-.07)/.93,0,1),mob=sign===1?v.mobA:v.mobB,front=sign===1?v.frontA:v.frontB;
+  // Fictional game balance curve, independent of any actual military movement model.
+  const tempo=1+2*gap*gap;return {sign,step:(.004*gap+.040*gap*gap)*clamp(mob,.6,1.65)*clamp(front/1.2,.15,1)*m.move*tempo}
  }
  function updateGameSieges(w,model){
   w.sieges??={};w.defenseStats??={city:0,river:0,mountain:0,held:0,defensive:0};
