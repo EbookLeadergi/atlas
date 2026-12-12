@@ -7921,7 +7921,7 @@ const clip=vectorClip;
  }
  function releaseGameCompany(g){
   g.autoWar=null;g.war=null;g.line=null;g.autoFollow=false;g.reserveHold=true;g.order=null;
-  g.standing=true;if(!g.eliminated&&!g.surrendered)g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;delete g.routeAttempt;
+  g.standing=true;if(!g.eliminated&&!g.surrendered)g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.transferFrame;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;delete g.routeAttempt;
  }
  // Off-map fictional standing roster is conserved separately from rendered markers.
  function takeStoredCompany(side,k,w){
@@ -7934,7 +7934,7 @@ const clip=vectorClip;
  }
  function takeGameCompany(g,w){
   g.autoWar=w.id;g.war=w.id;g.autoFollow=true;g.reserveHold=false;g.unplaced=false;
-  g.transferPending=true;g.transferSince=S.time;g.status='집결 수송 대기';g.transferProgress=0;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
+  g.transferPending=true;g.transferSince=S.time;g.status='집결 수송 대기';g.transferProgress=0;delete g.transferFrame;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
  }
  function gameStance(w){
   w.stance??={};
@@ -8023,7 +8023,7 @@ const clip=vectorClip;
     let target=friendlySlot(p,n,side,sign,lane,owns);
     if(!target&&g&&owns(g.p,side))target=g.p.slice();
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:(target||p).slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k],unplaced:!target};created.push(g)}
-    g.role=duty.role;g.defenseLayer=duty.layer;g.war=w.id;g.frontAnchor=p.slice();g.autoTarget=target;g.corrected=false;delete g.deployAnchor;
+    g.role=duty.role;g.defenseLayer=duty.layer;g.war=w.id;g.frontAnchor=p.slice();g.autoTarget=g.transferPending&&g.assemblyRoute?.length?g.assemblyRoute[g.assemblyRoute.length-1]:target;g.corrected=false;delete g.deployAnchor;
     if(!target){g.unplaced=!g.transferPending;g.line=null;g.status='배치 대기';continue}
     if(g.transferPending)g.unplaced=false;
     g.line=l.id;
@@ -8063,40 +8063,55 @@ const clip=vectorClip;
 
  // Sandbox mobilization calendar. These are fictional game allocations, not military statistics.
  const mobilizationCurve=[0,.24,.50,.76,1];
- function mobilizedForces(target,day){
-  const fraction=mobilizationCurve[clamp(Math.floor(day),0,mobilizationCurve.length-1)];
-  return Object.fromEntries(forceTypes.map(([k])=>[k,Math.floor((target[k]||0)*fraction)]))
- }
+ function mobilizedForces(target,day){return {...target}}
  // The assembly route is part of the fictional sandbox state, not a second visual network.
  function updateRoadAssembly(w){
   for(const g of S.companyGroups){
-   if(g.autoWar!==w.id||!g.transferPending||g.eliminated||!g.autoTarget)continue;
+   if(g.autoWar!==w.id)continue;
+   delete g.transferFrame;
+   if(!g.transferPending||g.eliminated||g.surrendered||!g.autoTarget||g.isolated)continue;
    const goal=g.autoTarget,stamp=S.occ.length+'/'+S.claims.length;
-   g.transferSince??=S.time;
-   // Missing fictional road coverage must not block a game entity forever. Abstract arrival, not a physical route.
-   if(!g.assemblyRoute&&S.time-g.transferSince>=4*86400000&&rawControl(goal)===g.owner&&!g.isolated){g.p=goal.slice();g.transferPending=false;g.status='추상 수송 완료';g.abstractArrival=true;continue}
-   if(g.assemblyCheck!==stamp){g.assemblyCheck=stamp;delete g.assemblyRoute;g.transferProgress=0}
-   if(!g.assemblyRoute){
-    if(g.routeAttempt===stamp+'/'+goal.map(x=>x.toFixed(2)).join(','))continue;g.routeAttempt=stamp+'/'+goal.map(x=>x.toFixed(2)).join(',');
-    const route=gameDomesticRoute(g.owner,g.p,goal);
-    if(!route){g.status='가상 도로 연결 대기';continue}
-    g.assemblyRoute=route.length>1?route:[g.p.slice(),goal.slice()];
+   // Only the authored fictional sandbox graph is used; no straight-line arrival fallback.
+   if(g.assemblyCheck!==stamp){
+    g.assemblyCheck=stamp;
+    if(g.assemblyRoute&&!g.assemblyRoute.every((p,i)=>!i||gameDomesticSegment(g.owner,g.assemblyRoute[i-1],p))){
+     delete g.assemblyRoute;g.transferProgress=0;delete g.routeAttempt;
+    }
    }
-   const route=g.assemblyRoute,t=clamp((g.transferProgress||0)+.25,0,1);
-   g.transferProgress=t;g.p=sample(route,t).slice();
-   g.status=t>=1?'집결 완료':'가상 도로 수송 중';
-   if(t>=1){g.transferPending=false;delete g.assemblyRoute;delete g.assemblyCheck}
+   if(g.assemblyRoute&&dist(g.assemblyRoute[g.assemblyRoute.length-1],goal)>.01){
+    delete g.assemblyRoute;g.transferProgress=0;delete g.routeAttempt;
+   }
+   if(!g.assemblyRoute){
+    const key=stamp+'/'+goal.map(x=>x.toFixed(2)).join(',');
+    if(g.routeAttempt===key)continue;g.routeAttempt=key;
+    const route=gameDomesticRoute(g.owner,g.p,goal);
+    if(!route||route.length<3){g.status='가상 도로 연결 대기';continue}
+    g.assemblyRoute=route;g.transferProgress=0;
+   }
+   // Variable fictional playback duration, not a four-day deadline or real travel-time estimate.
+   const route=g.assemblyRoute,from=clamp(g.transferProgress||0,0,1),step=1/(1.5+Math.sqrt(route.length)*.55),to=Math.min(1,from+step);
+   const end=to>=1?Math.min(1,Math.max(1/24,Math.ceil((1-from)/step*24)/24)):1;
+   g.transferFrame={day:S.time,route,from,to,end};
+   g.transferProgress=to;g.p=sample(route,to).slice();
+   g.status=to>=1?'집결 완료':'가상 도로 수송 중';
+   if(to>=1){g.transferPending=false;g.autoTarget=g.p.slice();g.unplaced=false;delete g.assemblyRoute;delete g.assemblyCheck;delete g.abstractArrival}
   }
  }
  function mobilizationDay(w,lines){
   const m=w.mobilization;if(!m||m.phase!=='assembly')return false;
+  delete m.duration;
   if(!lines.length){w.stats={front:0,changes:0,losses:0};return true}
-  if(m.day>=m.duration){m.phase='combat';log('초기 집결 기간 종료',name(w.a)+' / '+name(w.b)+' · 도착 부대부터 전쟁 진행','전쟁');return false}
   m.day++;
-  for(const side of [w.a,w.b])w.forces[side]=mobilizedForces(m.targets[side],m.day);
+  for(const side of [w.a,w.b])w.forces[side]={...m.targets[side]};
   syncAutoCompanies(w,false);updateRoadAssembly(w);supplyTick(w);
   for(const side of [w.a,w.b]){const rows=personnelSync(w,side);for(const r of Object.values(rows)){r.reserve=Math.max(r.reserve,Math.floor(r.cap*(m.reserveRatio?.[side]??.5)));r.dailyLost=0;r.dailyReplaced=0}}
-  updateCompanyStrength(w);w.stats={front:lines.length,changes:0,losses:0};return true
+  updateCompanyStrength(w);
+  const got={[w.a]:0,[w.b]:0};
+  for(const g of S.companyGroups)if(g.autoWar===w.id&&!g.transferPending&&!g.unplaced&&!g.eliminated&&g.active>0&&g.line)got[g.owner]++;
+  const complete=[w.a,w.b].every(side=>got[side]>=totalForce(m.targets[side]));
+  w.stats={front:lines.length,changes:0,losses:0};
+  if(complete){m.phase='combat';log('집결 완료',name(w.a)+' / '+name(w.b)+' · 모든 목표 중대 도착','전쟁')}
+  return true
  }
 
  function personnelDay(w,lines){
