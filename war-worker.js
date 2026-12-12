@@ -8196,20 +8196,21 @@ const clip=vectorClip;
   const contained=S.companyGroups.filter(g=>g.owner===owner&&inside(g.p));
   if(contained.some(g=>!g.eliminated&&!g.surrendered&&g.active>0))return null;
   const resolved=contained.length>0&&contained.every(g=>g.eliminated||g.surrendered||g.active===0);
-  if(!resolved&&Math.abs(areaRing(ring))>.025)return null;
+  // Empty closed game regions may be resolved independently of their drawn area.
+  if(!Number.isFinite(areaRing(ring))||Math.abs(areaRing(ring))<1e-12)return null;
   if(!resolved&&(S.cities||[]).some(c=>inside(c.p)&&rawControl(c.p)===owner))return null;
   if(!resolved&&(S.forts||[]).some(f=>f.owner===owner&&f.level>=3&&f.build>=1&&f.integrity>.25&&inside(f.p)))return null;
   return {owner,ring,box,inside}
  }
  function settleMinorPockets(w,lines){
   let changed=false;for(const l of lines){
-   const p=minorGamePocket(w,l);if(!p)continue;const other=p.owner===w.a?w.b:w.a;if(!w.auto[other])continue;
+   const p=minorGamePocket(w,l);if(!p)continue;const other=p.owner===w.a?w.b:w.a;if(!w.auto[other]||country(other)?.mode==='정지')continue;
    try{
     const shape=[[p.ring]],area=clip.intersection(shape,region(p.owner,p.box));if(!area.length)continue;
     const ringArea=Math.abs(areaRing(p.ring)),actual=area.reduce((n,poly)=>n+Math.abs(areaRing(poly[0]))-poly.slice(1).reduce((a,r)=>a+Math.abs(areaRing(r)),0),0);
     if(actual<ringArea*.96)continue;
     let captured=0;personnelSync(w,p.owner);
-    for(const g of S.companyGroups){if(g.owner!==p.owner||g.eliminated||!p.inside(g.p))continue;if(g.autoWar&&g.autoWar!==w.id)continue;captured+=gameSurrender(w,g)}
+    for(const g of S.companyGroups){if(g.owner!==p.owner||g.eliminated||g.surrendered||g.active>0||!p.inside(g.p))continue;if(g.autoWar&&g.autoWar!==w.id)continue;captured+=gameSurrender(w,g)}
     S.occ.push({owner:other,polys:area,warVector:true,warId:w.id});w.surrendered=(w.surrendered||0)+captured;w.minorPockets=(w.minorPockets||0)+1;changed=true;
    }catch(e){w.geometryError=String(e.message||e)}
   }
@@ -8221,7 +8222,7 @@ const clip=vectorClip;
   const pockets=lines.filter(l=>l.closed&&l.p.length>3).map(l=>({l,side:gamePocketSide(w,l),ring:l.boundary||l.p,box:bounds(l.boundary||l.p)}));
   for(const g of S.companyGroups){if(g.eliminated||g.surrendered||(g.war!==w.id&&g.autoWar!==w.id))continue;
    const p=pockets.find(x=>x.side===g.owner&&g.p[0]>=x.box[0]&&g.p[0]<=x.box[2]&&g.p[1]>=x.box[1]&&g.p[1]<=x.box[3]&&ringContains(g.p,x.ring));
-   if(p){g.isolated=true;g.isolationDays=(g.isolationDays||0)+1;g.pocketLine=p.l.id}else{g.isolated=false;g.isolationDays=0;g.emptySupplyDays=0;g.pocketLine=null}
+   if(p){g.isolated=true;if(g.isolationChecked!==S.time){g.isolationDays=(g.isolationDays||0)+1;g.isolationChecked=S.time}g.pocketLine=p.l.id}else{g.isolated=false;g.isolationDays=0;g.emptySupplyDays=0;g.pocketLine=null;delete g.isolationChecked}
   }
  }
  // Abstract sandbox balance; reversible low-readiness state is distinct from removal.
