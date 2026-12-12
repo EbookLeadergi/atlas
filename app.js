@@ -7965,7 +7965,7 @@ return (function wrapper(L){
   if(Object.keys(S.warCells).length){const grouped=new Map();for(const [k,v] of Object.entries(S.warCells)){const [x,y]=k.split(',').map(Number),d=.12;if(!grouped.has(v.owner))grouped.set(v.owner,[]);grouped.get(v.owner).push(rect([x*d,y*d,(x+1)*d,(y+1)*d])[0])}for(const [owner,polys] of grouped){let merged=[];try{for(let i=0;i<polys.length;i+=100)merged=union(merged,clip.union(...polys.slice(i,i+100).map(p=>[p])))}catch(e){merged=polys}S.occ.push({owner,polys:merged,warVector:true})}S.warCells={};log('기존 점령 상태 변환','이전 격자 저장을 벡터 영토로 이전','시스템')}
   for(const w of S.wars){w.lines??=null;w.orders??=[];if(w.orders.some(o=>!Array.isArray(o.goal)))w.orders=w.orders.filter(o=>Array.isArray(o.goal));w.stats??={front:0,changes:0};w.taken??={[w.a]:0,[w.b]:0};w.forces??={[w.a]:{inf:24,armor:8,arty:6},[w.b]:{inf:24,armor:8,arty:6}};if(w.companyVersion!==1){for(const f of Object.values(w.forces))for(const k of ['inf','armor','arty'])f[k]=Math.max(0,Math.round((f[k]||0)*3));w.companyVersion=1}for(const f of Object.values(w.forces))for(const [k] of forceTypes)f[k]??=0}
   migrateCompanyEntities();seedGameStandingArmy();const activeWars=new Set(S.wars.filter(w=>w.active).map(w=>w.id));gamePeaceCleanup();
-  for(const w of S.wars)if(w.active&&w.lines?.length&&(w.autoCompanySignature!==autoSignature(w)||w.companyPlacementVersion!==4)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
+  for(const w of S.wars)if(w.active&&w.lines?.length&&(w.autoCompanySignature!==autoSignature(w)||w.companyPlacementVersion!==5)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
  }
  function seed(w){
   const polys=[];for(const g of G.countries)if(S.base[g.id]===w.a)polys.push(...g.polys);
@@ -8058,6 +8058,10 @@ return (function wrapper(L){
   // Preserve exact order vertices along an unchanged boundary. Remap only if topology/geometry changed.
   function sameBoundary(old,newer){if(old.length!==newer.length)return false;const all= new Set(newer.flatMap(l=>l.p.map(p=>key(p))));const allOld=new Set(old.flatMap(l=>l.p.map(p=>key(p))));return all.size===allOld.size&&[...all].every(k=>allOld.has(k))}
   if(sameBoundary(oldLines,lines)){for(const l of oldLines){const match=lines.find(n=>key(n.p[0])===key(l.p[0]));if(match)l.boundary=match.boundary;l.closed=l.p.length>3&&dist(l.p[0],l.p[l.p.length-1])<1e-6;l.pocket=l.closed?(areaRing(l.p)>0?'a':'b'):null}return oldLines}
+  // Keep component identity for unchanged geometry even if another component changed.
+  const signature=l=>{const p=l.boundary||l.p;return (l.closed?'c':'o')+':'+p.length+':'+p.map(key).join(';')};
+  const priorIds=new Map();for(const l of oldLines){const k=signature(l);if(!priorIds.has(k))priorIds.set(k,[]);priorIds.get(k).push(l.id)}
+  for(const l of lines){const row=priorIds.get(signature(l));if(row?.length)l.id=row.shift()}
   remapOrders(w,oldLines,lines);
   return lines
  }
@@ -8245,17 +8249,20 @@ return (function wrapper(L){
     const u=(i+.5)/Math.max(1,count),phase=sign===1?0:Math.PI,spread=u+.075*(Math.sin(u*Math.PI*4+phase)-Math.sin(phase))/(Math.PI*2),d=clamp(spread,0,1)*total;
     let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
     let l=availableLines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1);
-    const component=i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
+    // The ordinal is only an initial layout hint, never a recurring command for an existing entity.
+    const component=(!g||!g.frontAnchor)&&i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
     if(component){l=component;t=(.19+kidx*.37)%1}
     let p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
     const duty=gameCompanyRole(k,i),withdrawing=w.stance?.[side]==='withdraw',baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
     // Existing formations keep their own local anchor. They do not re-sort along the entire front every day.
-    if(g&&!g.transferPending&&(!g.unplaced||g.deployAnchor)){
+    if(g&&(!g.transferPending||g.frontAnchor)&&(!g.unplaced||g.deployAnchor)){
      const trapped=g.isolated&&byLine.get(g.pocketLine);
      if(trapped){const near=nearest(g.p);l=trapped;if(near?.l.id===trapped.id){p=near.p;n=near.n}else{p=sample(l.p,.5);n=normal(sample(l.p,.49),sample(l.p,.51))}}
      else if(!component){const near=localIndex(g.deployAnchor||g.frontAnchor||g.p);if(near){l=near.l;p=near.p;n=near.n}}
     }
     let target=friendlySlot(p,n,side,sign,lane,owns);
+    // Deadband for numerical jitter; keep the same valid display destination when geometry barely changes.
+    if(g?.autoTarget&&target&&g.line===l.id&&!g.deployAnchor&&dist(g.autoTarget,target)<.008&&owns(g.autoTarget,side))target=g.autoTarget.slice();
     if(!target&&g&&owns(g.p,side))target=g.p.slice();
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:(target||p).slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k],unplaced:!target};created.push(g)}
     g.role=duty.role;g.defenseLayer=duty.layer;g.war=w.id;g.frontAnchor=p.slice();g.autoTarget=g.transferPending&&g.assemblyRoute?.length?g.assemblyRoute[g.assemblyRoute.length-1]:target;g.corrected=false;delete g.deployAnchor;
@@ -8274,7 +8281,7 @@ return (function wrapper(L){
    }
   }
   if(removed.size)S.companyGroups=S.companyGroups.filter(g=>!removed.has(g.id));if(created.length)S.companyGroups.push(...created);
-  w.autoCompanySignature=autoSignature(w);w.companyPlacementVersion=4
+  w.autoCompanySignature=autoSignature(w);w.companyPlacementVersion=5
  }
 
  function updateCompanyStrength(w){
@@ -9205,7 +9212,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=6.19.17');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;job.receivedAt=performance.now();averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=6.19.18');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;job.receivedAt=performance.now();averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;if(window.atlasNavigating){setTimeout(apply,80);return}const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(job.automatic&&window.atlasAnimation?.active()){requestAnimationFrame(apply);return}if(window.atlasAnimation?.active())window.atlasAnimation.complete();if(job.automatic)clockCommit(clockNow);
 const applyStarted=performance.now();queuedResult=null;inFlight=null;busy(false);const motionNeeded=!window.atlasNavigating&&!!(m.occDelta||m.motion?.length||S.companyGroups?.length!==m.state.companyGroups?.length||S.companyGroups?.some((g,i)=>{const p=m.state.companyGroups?.[i];return !p||p.id!==g.id||dist(p.p,g.p)>1e-8||p.transferPending!==g.transferPending||p.war!==g.war||p.line!==g.line||p.unplaced!==g.unplaced||p.eliminated!==g.eliminated}));const old=motionNeeded?window.atlasAnimation?.prepare():null;const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>(atlasLowMemory()?3:12))history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);window.atlasEconomyDay?.();workerEpoch=epoch;window.atlasVisualTime=old?.oldTime??S.time-86400000;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!window.atlasNavigating&&!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const period=job.automatic&&atlasClock.rate?1000/atlasClock.rate:360;
