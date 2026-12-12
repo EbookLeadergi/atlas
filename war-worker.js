@@ -8337,6 +8337,22 @@ const clip=vectorClip;
  }
  // Geometric correspondence: a detailed boundary retains its residual offset from the control curve.
  function atlasBoundaryOffset(p,d0,d1,f){return [p[0]+d0[0]+(d1[0]-d0[0])*f,p[1]+d0[1]+(d1[1]-d0[1])*f]}
+ function atlasOutlineStations(exact,curve,stations,fallback){
+  if(exact.length<3||curve.length<3)return fallback;
+  const n=exact.length,out=[0];let cursor=0;
+  for(let i=1;i<n-1;i++){
+   while(cursor+1<stations.length-1&&stations[cursor+1]<fallback[i])cursor++;
+   let best=Infinity,t=fallback[i];
+   for(let j=Math.max(0,cursor-3);j<=Math.min(curve.length-2,cursor+3);j++){
+    const hit=projection(exact[i],curve[j],curve[j+1]),at=stations[j]+(stations[j+1]-stations[j])*hit.t;
+    if(hit.d<best){best=hit.d;t=at}
+   }
+   // Keep every source vertex distinct, including vertices projecting onto the same endpoint.
+   const low=out[i-1]+1e-9,high=1-(n-1-i)*1e-9;
+   out.push(clamp(t*.999+fallback[i]*.001,low,high));
+  }
+  out.push(1);return out
+ }
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
   const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
@@ -8368,7 +8384,7 @@ const clip=vectorClip;
   if(!moved.some(Boolean))return 0;
   const exact=l.boundary?.length>=2?l.boundary:old,animFrom=[],animTo=[];
   const cum=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
-  const ot=cum(old),et=exact===old?ot:cum(exact);
+  const ot=cum(old),et=exact===old?ot:atlasOutlineStations(exact,old,ot,cum(exact));
   let ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
   let oi=0,ei=0,previous=null;
   for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
