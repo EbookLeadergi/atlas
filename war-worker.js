@@ -7927,7 +7927,7 @@ const clip=vectorClip;
  }
  function releaseGameCompany(g){
   g.autoWar=null;g.war=null;g.line=null;g.autoFollow=false;g.reserveHold=true;g.order=null;
-  g.standing=true;if(!g.eliminated&&!g.surrendered)g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.transferFrame;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;delete g.routeAttempt;
+  g.standing=true;delete g.atlasCoverageJob;if(!g.eliminated&&!g.surrendered)g.status='국내 주둔';delete g.transferPending;delete g.assemblyRoute;delete g.transferProgress;delete g.transferFrame;delete g.frontAnchor;delete g.autoTarget;delete g.assemblyCheck;delete g.routeAttempt;
  }
  // Off-map fictional standing roster is conserved separately from rendered markers.
  function takeStoredCompany(side,k,w){
@@ -7940,7 +7940,7 @@ const clip=vectorClip;
  }
  function takeGameCompany(g,w){
   g.autoWar=w.id;g.war=w.id;g.autoFollow=true;g.reserveHold=false;g.unplaced=false;
-  g.transferPending=true;g.transferSince=S.time;delete g.queueVersion;g.status='집결 수송 대기';g.transferProgress=0;delete g.transferFrame;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
+  g.transferPending=true;g.transferSince=S.time;delete g.atlasCoverageJob;delete g.queueVersion;g.status='집결 수송 대기';g.transferProgress=0;delete g.transferFrame;delete g.assemblyRoute;delete g.frontAnchor;delete g.assemblyCheck;delete g.routeAttempt;return g
  }
  function gameStance(w){
   w.stance??={};
@@ -8007,6 +8007,41 @@ const clip=vectorClip;
  }
  function friendlySegment(a,b,side,owns){const steps=Math.max(2,Math.ceil(dist(a,b)/.008));for(let i=1;i<=steps;i++)if(!owns(lerp(a,b,i/steps),side))return false;return true}
 
+ // Abstract game-board coverage jobs. Slots are bookkeeping subdivisions of the displayed geometry.
+ function atlasCoverageJobs(w,lines,groups=S.companyGroups){
+  if(!lines.length||w.mobilization?.phase==='assembly')return;
+  const stats={};
+  for(const side of [w.a,w.b]){
+   if(!w.auto?.[side]||country(side)?.mode==='정지')continue;
+   const available=lines.filter(l=>!l.closed||gamePocketSide(w,l)!==side);if(!available.length)continue;
+   const lookup=makeCompanyFrontIndex(available),slots=new Map(),rows=[];
+   for(const l of available){
+    const count=Math.min(24,Math.max(1,Math.ceil((l.p.length-1)/8))),row=[];
+    for(let i=0;i<count;i++){const index=Math.min(l.p.length-1,Math.round((i+.5)/count*(l.p.length-1)));const slot={line:l.id,index,anchor:l.p[index].slice(),count:0,pending:0};row.push(slot);rows.push(slot)}
+    slots.set(l.id,row)
+   }
+   function slotAt(p){const n=lookup(p);if(!n)return null;const row=slots.get(n.l.id);return {slot:row[Math.min(row.length-1,Math.floor(n.index/Math.max(1,n.l.p.length-1)*row.length))],distance:n.d}}
+   const candidates=[];
+   for(const g of groups){
+    if(g.owner!==side||g.autoWar!==w.id||g.eliminated||g.surrendered||g.transferPending||g.isolated||g.autoFollow===false||g.order||!(g.active>0))continue;
+    const here=slotAt(g.p),role=g.role||branchRole[g.type];
+    if(g.atlasCoverageJob){
+     const dest=slotAt(g.atlasCoverageJob.anchor);
+     if(dest&&dest.distance<.20){dest.slot.pending++;continue}
+     delete g.atlasCoverageJob;
+    }
+    if(here&&here.distance<.20&&!g.unplaced)here.slot.count++;
+    if(role==='reserve'&&g.gameMotionDay!==S.time)candidates.push({g,here:here&&here.distance<.20?here.slot:null})
+   }
+   let cursor=0,assigned=0;for(const slot of rows){
+    if(slot.count||slot.pending)continue;
+    while(cursor<candidates.length){const {g,here}=candidates[cursor++];if(here&&here.count<=1)continue;if(here)here.count--;
+     g.atlasCoverageJob={anchor:slot.anchor.slice(),created:S.time};slot.pending++;assigned++;break}
+   }
+   stats[side]={slots:rows.length,empty:rows.filter(x=>!x.count&&!x.pending).length,pending:rows.reduce((n,x)=>n+x.pending,0),assigned}
+  }
+  w.coverageStats=stats
+ }
  function syncAutoCompanies(w,move=false){
   const lines=(w.lines||[]).filter(l=>l.p?.length>1);if(!w.active||!lines.length)return;
   // Each connected game boundary is a valid placement component, including closed loops.
@@ -8029,7 +8064,7 @@ const clip=vectorClip;
     let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
     let l=availableLines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1);
     // The ordinal is only an initial layout hint, never a recurring command for an existing entity.
-    const component=(!g||!g.frontAnchor)&&i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
+    const component=(!g||!g.frontAnchor)&&!g?.atlasCoverageJob&&i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
     if(component){l=component;t=(.19+kidx*.37)%1}
     let p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
     const duty=gameCompanyRole(k,i),withdrawing=w.stance?.[side]==='withdraw',baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
@@ -8037,11 +8072,11 @@ const clip=vectorClip;
     if(g&&(!g.transferPending||g.frontAnchor)&&(!g.unplaced||g.deployAnchor)){
      const trapped=g.isolated&&byLine.get(g.pocketLine);
      if(trapped){const near=nearest(g.p);l=trapped;if(near?.l.id===trapped.id){p=near.p;n=near.n}else{p=sample(l.p,.5);n=normal(sample(l.p,.49),sample(l.p,.51))}}
-     else if(!component){const near=localIndex(g.deployAnchor||g.frontAnchor||g.p);if(near){l=near.l;p=near.p;n=near.n}}
+     else if(!component){const near=localIndex(g.atlasCoverageJob?.anchor||g.deployAnchor||g.frontAnchor||g.p);if(near){l=near.l;p=near.p;n=near.n}}
     }
     let target=friendlySlot(p,n,side,sign,lane,owns);
     // Deadband for numerical jitter; keep the same valid display destination when geometry barely changes.
-    if(g?.autoTarget&&target&&g.line===l.id&&!g.deployAnchor&&dist(g.autoTarget,target)<.008&&owns(g.autoTarget,side))target=g.autoTarget.slice();
+    if(g?.autoTarget&&target&&g.line===l.id&&!g.deployAnchor&&!g.atlasCoverageJob&&dist(g.autoTarget,target)<.008&&owns(g.autoTarget,side))target=g.autoTarget.slice();
     if(!target&&g&&owns(g.p,side))target=g.p.slice();
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:(target||p).slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k],unplaced:!target};created.push(g)}
     g.role=duty.role;g.defenseLayer=duty.layer;g.war=w.id;g.frontAnchor=p.slice();g.autoTarget=g.transferPending&&g.assemblyRoute?.length?g.assemblyRoute[g.assemblyRoute.length-1]:target;g.corrected=false;delete g.deployAnchor;
@@ -8054,9 +8089,9 @@ const clip=vectorClip;
     if(!move||g.gameMotionDay===S.time||country(side)?.mode==='정지')continue;
     if(!g.isolated&&gameReadiness(g)<.25){g.status='재편성 · 병력 보충 대기';continue}
     const delta=dist(g.p,target);
-    if(delta<.004){g.status=duty.layer?duty.layer+'차 방어선 유지':duty.role==='fire'?(g.fireDay===S.time?'포격 지원':'포격 지원 대기'):roleTitle[duty.role]+' 대기';continue}
+    if(delta<.004){if(g.atlasCoverageJob)delete g.atlasCoverageJob;g.status=duty.layer?duty.layer+'차 방어선 유지':duty.role==='fire'?(g.fireDay===S.time?'포격 지원':'포격 지원 대기'):roleTitle[duty.role]+' 대기';continue}
     const step=.042*branchProfile[k].mob,q=delta<=step?target:lerp(g.p,target,step/delta);
-    if(friendlySegment(g.p,q,side,owns)){g.p=q.slice();g.status=withdrawing?'전략적 후퇴':roleTitle[duty.role]+' 위치 이동'}else g.status='전선 대기';
+    if(friendlySegment(g.p,q,side,owns)){g.p=q.slice();g.status=g.atlasCoverageJob?'게임 배치 구간 이동':withdrawing?'전략적 후퇴':roleTitle[duty.role]+' 위치 이동'}else g.status='전선 대기';
    }
   }
   if(removed.size)S.companyGroups=S.companyGroups.filter(g=>!removed.has(g.id));if(created.length)S.companyGroups.push(...created);
@@ -8454,7 +8489,7 @@ const clip=vectorClip;
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
  const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);if(mobilizationDay(w,lines))continue;gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=timedPhase('도형',()=>commitBatch(w,batch,working));if(w.stats.changes){timedPhase('정리',()=>compactWar(w));timedPhase('경계',()=>reconcile(w,lines,entry?.box||beforeBox,working))}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}syncAutoCompanies(w,true);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=timedPhase('도형',()=>commitBatch(w,batch,working));if(w.stats.changes){timedPhase('정리',()=>compactWar(w));timedPhase('경계',()=>reconcile(w,lines,entry?.box||beforeBox,working))}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
  let gameRoadCache=null;
 
