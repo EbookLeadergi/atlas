@@ -8308,7 +8308,7 @@ return (function wrapper(L){
     if(g.isolated&&owns(g.p,side)){g.line=g.pocketLine||l.id;g.status='포위 상태';continue}
     if(g.transferPending){g.status='집결 수송 중';continue}
     if(g.isolated&&!owns(g.p,side)){g.status='포위 상태 · 위치 확인';continue}if(g.unplaced||!owns(g.p,side)){g.p=target.slice();g.unplaced=false;g.corrected=true;g.status='아군 영역 재배치';continue}
-    if(!move||g.gameMotionDay===S.time||country(side)?.mode==='정지')continue;
+    if(!move||country(side)?.mode==='정지')continue;
     if(!g.isolated&&gameReadiness(g)<.25){g.status='재편성 · 병력 보충 대기';continue}
     const delta=dist(g.p,target);
     if(delta<.004){if(g.atlasCoverageJob)delete g.atlasCoverageJob;g.status=duty.layer?duty.layer+'차 방어선 유지':duty.role==='fire'?(g.fireDay===S.time?'포격 지원':'포격 지원 대기'):roleTitle[duty.role]+' 대기';continue}
@@ -8740,39 +8740,6 @@ return (function wrapper(L){
  }
  // Game entity movement and map deformation share one transaction.
  // Proposed map displacement is a ceiling, not an independent source of territory.
- function atlasEntityMotion(w,l,old,next,moved,batch,closed){
-  const size=closed?old.length-1:old.length,actual=Array(size).fill(0),plans=[],index=makeCompanyFrontIndex([l]);
-  const groups=batch?.groupIndex?(batch.groupIndex.get(l.id)||[]):S.companyGroups.filter(g=>g.war===w.id&&g.line===l.id);
-  for(const g of groups){
-   if(g.transferPending||g.unplaced||g.eliminated||g.surrendered||!(g.active>0)||g.order||g.autoFollow===false||!branchProfile[g.type]?.front||['guard','reserve','fire'].includes(g.role||branchRole[g.type]))continue;
-   const near=index(g.p);if(!near)continue;const j=closed?near.index%size:near.index,side=g.owner===w.a?1:g.owner===w.b?-1:0;
-   if(!side||moved[j]!==side)continue;
-   const p=old[j],goal=next[j],length=dist(p,goal),gap=dist(g.p,goal);if(length<1e-9||gap<1e-9)continue;
-   const budget=.042*branchProfile[g.type].mob,point=lerp(g.p,goal,Math.min(1,budget/gap));
-   if(dist(g.p,point)<1e-9||!valid(g.p,point,w,g.owner))continue;
-   const dx=(goal[0]-p[0])/length,dy=(goal[1]-p[1])/length;
-   // Only the positive projected change of a real marker beyond the old edge can reveal new ground.
-   const from=(g.p[0]-p[0])*dx+(g.p[1]-p[1])*dy,to=(point[0]-p[0])*dx+(point[1]-p[1])*dy;
-   const progressed=Math.min(length,Math.max(0,to)-Math.max(0,from));
-   plans.push({g,from:g.p.slice(),to:point,j,side,progressed});
-   actual[j]=Math.max(actual[j],progressed);
-  }
-  for(let j=0;j<size;j++){
-   if(!moved[j])continue;
-   const length=dist(old[j],next[j]);
-   if(actual[j]<=1e-8||length<=1e-8){next[j]=old[j].slice();moved[j]=0}
-   else next[j]=lerp(old[j],next[j],Math.min(1,actual[j]/length));
-  }
-  if(closed){next[size]=next[0].slice();moved[size]=moved[0]}
-  return plans
- }
- function atlasCommitEntityMotion(w,plans){
-  for(const p of plans){
-   // Movement outside a committed game polygon is not applied.
-   let point=p.to;if(rawControl(point)!==p.g.owner){point=null;for(const t of [.9999,.999,.99,.95,.8,.5]){const q=lerp(p.from,p.to,t);if(rawControl(q)===p.g.owner){point=q;break}}}if(!point||dist(p.from,point)<1e-9)continue;
-   p.g.p=point.slice();p.g.gameMotionDay=S.time;p.g.corrected=false;p.g.status='게임 위치 이동';
-  }
- }
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
   const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
@@ -8798,9 +8765,6 @@ return (function wrapper(L){
   // Discard transitions whose swept midpoint would leave the two-party region.
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
   if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
-  const entityPlans=atlasEntityMotion(w,l,old,next,moved,batch,closed);
-  if(batch){batch.entityPlans??=[];batch.entityPlans.push(...entityPlans)}
-  else atlasCommitEntityMotion(w,entityPlans.filter(p=>p.progressed<=1e-8));
   const groups={[w.a]:[],[w.b]:[]};
   // Sweep from the true contact boundary, not its simplified control curve.
   // This prevents thin artificial slivers being stranded between old territory and the new line.
@@ -8824,7 +8788,7 @@ return (function wrapper(L){
   catch(e){w.geometryError=String(e.message||e);return 0}
   if(!patches.length)return 0;
   // Commit vector area and matching line atomically.
-  if(working){const updated={[w.a]:working[w.a],[w.b]:working[w.b]};try{for(const patch of patches){const enemy=patch.owner===w.a?w.b:w.a;updated[patch.owner]=union(updated[patch.owner],patch.polys);updated[enemy]=subtract(updated[enemy],patch.polys)}}catch(e){w.geometryError=String(e.message||e);return 0}working[w.a]=updated[w.a];working[w.b]=updated[w.b]}S.occ.push(...patches);atlasCommitEntityMotion(w,entityPlans.filter(p=>p.progressed>1e-8));l.p=next;l.boundary=null;
+  if(working){const updated={[w.a]:working[w.a],[w.b]:working[w.b]};try{for(const patch of patches){const enemy=patch.owner===w.a?w.b:w.a;updated[patch.owner]=union(updated[patch.owner],patch.polys);updated[enemy]=subtract(updated[enemy],patch.polys)}}catch(e){w.geometryError=String(e.message||e);return 0}working[w.a]=updated[w.a];working[w.b]=updated[w.b]}S.occ.push(...patches);l.p=next;l.boundary=null;
   for(const o of active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(l.p[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}
   for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
   return moved.filter(Boolean).length
@@ -8834,10 +8798,10 @@ return (function wrapper(L){
    for(const side of countriesOf(w)){const qs=batch.groups[side];if(!qs.length)continue;const enemy=side===w.a?w.b:w.a;
     // One boolean operation per side against a shared start-of-turn area.
     const swept=clip.union(...qs);if(!swept.length)continue;const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);if(area.length)patches.push({owner:side,polys:area,warVector:true,warId:w.id})}
-   if(!patches.length){atlasCommitEntityMotion(w,batch.entityPlans||[]);return 0}
+   if(!patches.length)return 0;
    if(working){const oldA=working[w.a],oldB=working[w.b],pa=patches.find(p=>p.owner===w.a)?.polys||[],pb=patches.find(p=>p.owner===w.b)?.polys||[];
     const a=union(subtract(oldA,pb),pa),b=working.domain?subtract(working.domain,a):union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
-   S.occ.push(...patches);atlasCommitEntityMotion(w,batch.entityPlans||[]);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
+   S.occ.push(...patches);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
    for(const m of batch.moves){m.l.p=m.next;m.l.boundary=null;for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.l.p[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
    return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
@@ -9283,11 +9247,20 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  function drawFrame(a,t){
   if(current!==a)return;if(a.camera!==camera()||a.world!==S||tool!=='select'||fingers.size){finish();return}
   for(const m of a.moves)for(let i=0;i<m.from.length;i++){m.mid[i][0]=m.from[i][0]+(m.to[i][0]-m.from[i][0])*t;m.mid[i][1]=m.from[i][1]+(m.to[i][1]-m.from[i][1])*t}const main=ctx;atlasScreenTransform();ctx.save();ctx.lineJoin='round';ctx.lineCap='round';ctx.drawImage(oldGround,0,0,W,H);
-  // Reveal the final, verified occupation pixels through the continuously advancing swept mask.
-  if(a.moves.length&&layers.occupation){ctx.save();ctx.beginPath();for(const m of a.moves){let p=m.from,q=m.mid;for(let i=1;i<p.length;i++){const u=p[i-1],v=p[i],r=q[i-1],s=q[i];if(Math.max(u[0],v[0],r[0],s[0])<-2||Math.min(u[0],v[0],r[0],s[0])>W+2||Math.max(u[1],v[1],r[1],s[1])<-2||Math.min(u[1],v[1],r[1],s[1])>H+2)continue;const cross=(v[0]-u[0])*(r[1]-u[1])-(v[1]-u[1])*(r[0]-u[0]);ctx.moveTo(...u);if(cross>=0){ctx.lineTo(...v);ctx.lineTo(...s);ctx.lineTo(...r)}else{ctx.lineTo(...r);ctx.lineTo(...s);ctx.lineTo(...v)}ctx.closePath()}}ctx.clip('nonzero');ctx.drawImage(newGround,0,0,W,H);ctx.restore();// Fade only the residual difference, including clipping corrections, over the whole transition rather than replacing the map on the final frame.
-   ctx.globalAlpha=t*t*(3-2*t);ctx.drawImage(newGround,0,0,W,H);ctx.globalAlpha=1}else{ctx.globalAlpha=t;ctx.drawImage(newGround,0,0,W,H);ctx.globalAlpha=1}
+  // One continuous contour for a moving map edge. No marker brushes or global double exposure.
+  if(t>=1){ctx.drawImage(newGround,0,0,W,H)}
+  else if(t>0&&a.moves.length&&layers.occupation){
+   ctx.save();ctx.beginPath();
+   for(const m of a.moves){const p=m.from,q=m.mid;
+    // Split only at orientation changes, not individual vertices, to avoid cancellation in the fill rule.
+    let start=0,orientation=0;
+    const emit=(lo,hi,sign)=>{if(hi<=lo||!sign)return;const first=sign>0?p:q,last=sign>0?q:p;ctx.moveTo(...first[lo]);for(let j=lo+1;j<=hi;j++)ctx.lineTo(...first[j]);for(let j=hi;j>=lo;j--)ctx.lineTo(...last[j]);ctx.closePath()};
+    for(let j=1;j<p.length;j++){const u=p[j-1],v=p[j],r=q[j-1],z=q[j],cross=(v[0]-u[0])*(r[1]+z[1]-u[1]-v[1])-(v[1]-u[1])*(r[0]+z[0]-u[0]-v[0]),sign=Math.abs(cross)<1e-8?0:Math.sign(cross);if(sign&&orientation&&sign!==orientation){emit(start,j-1,orientation);start=j-1}if(sign)orientation=sign}emit(start,p.length-1,orientation)
+   }
+   ctx.clip('nonzero');ctx.drawImage(newGround,0,0,W,H);ctx.restore()
+  }
   ctx.drawImage(overlay,0,0,W,H);
-  if(layers.front){const x=clamp((t-.55)/.45,0,1),blend=x*x*(3-2*x);for(const l of a.still)lineFast(l.p,l.closed,a.unchanged.has(l.id)?1:1-blend);for(const m of a.moves)lineFast(m.mid,m.closed,1-blend);for(const l of a.final)if(!a.unchanged.has(l.id))lineFast(l.p,l.closed,blend)}
+  if(layers.front){if(t>=1){for(const l of a.final)lineFast(l.p,l.closed)}else{for(const l of a.still)lineFast(l.p,l.closed);for(const m of a.moves)lineFast(m.mid,m.closed)}}
   const hour=Math.min(24,Math.floor(t*24+1e-8));window.atlasVisualTime=a.oldTime+(S.time-a.oldTime)*t;atlasPaintGameClock(window.atlasVisualTime);
   window.atlasArrivalDisplay=(id,side)=>counterAt(a.arrivals.bins.get(id+'/'+side),t);
   window.atlasUnitPosition=g=>visualUnit(a,g,t);window.atlasPaintCompanies?.();window.atlasUnitPosition=null;ctx.restore();ctx=main;
@@ -9307,7 +9280,7 @@ snapshot=function(){invalidate();oldSnapshot()};
 function setStatus(t){status.textContent=t}
 window.atlasWorkerEnabled=true;function busy(x){window.atlasWorkerBusy=x;$('step').disabled=x}
 function fallback(message){if(disabled)return;disabled=true;window.atlasWorkerEnabled=false;window.atlasAnimation?.finish();worker?.terminate();worker=null;inFlight=null;busy(false);speed=0;updateClock();tick=syncTick;$('step').onclick=tick;setStatus('호환 계산 모드');console.warn('ATLAS worker:',message);toast('별도 계산 엔진 연결 실패 · 호환 모드로 전환')}
-function start(){try{worker=new Worker('war-worker.js?v=6.19.25');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;job.receivedAt=performance.now();averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
+function start(){try{worker=new Worker('war-worker.js?v=6.19.26');worker.onerror=e=>fallback(e.message||'worker error');worker.onmessage=e=>{const m=e.data;if(m.type==='ready'){ready=true;setStatus('별도 계산 활성');if(manual){manual=false;tick()}return}if(m.type==='error'){fallback(m.message);return}if(m.type!=='result'||!inFlight||m.id!==inFlight.id)return;const job=inFlight;job.receivedAt=performance.now();averageMs=averageMs?averageMs*.75+m.ms*.25:m.ms;queuedResult=m;
 function apply(){if(queuedResult!==m||inFlight!==job)return;if(window.atlasNavigating){setTimeout(apply,80);return}const clockNow=performance.now();clockSync(clockNow);if(job.epoch!==epoch||S!==job.world||G.countries!==job.geo||tool!=='select'||$('dlg').open||document.activeElement?.matches('input,select,textarea')||job.automatic&&!atlasClock.rate){queuedResult=null;inFlight=null;busy(false);invalidate();setStatus('별도 계산 활성');return}if(job.automatic&&clockNow<atlasClock.next){setTimeout(apply,Math.min(50,Math.max(1,atlasClock.next-clockNow)));return}if(job.automatic&&window.atlasAnimation?.active()){requestAnimationFrame(apply);return}if(window.atlasAnimation?.active())window.atlasAnimation.complete();if(job.automatic)clockCommit(clockNow);
 const applyStarted=performance.now();queuedResult=null;inFlight=null;busy(false);const motionNeeded=!window.atlasNavigating&&!!(m.occDelta||m.motion?.length||S.companyGroups?.length!==m.state.companyGroups?.length||S.companyGroups?.some((g,i)=>{const p=m.state.companyGroups?.[i];return !p||p.id!==g.id||dist(p.p,g.p)>1e-8||p.transferPending!==g.transferPending||p.war!==g.war||p.line!==g.line||p.unplaced!==g.unplaced||p.eliminated!==g.eliminated}));const old=motionNeeded?window.atlasAnimation?.prepare():null;const {claims,occ,wars,fronts,units,companyGroups,logs,battles,...rest}=S;history.push({...copy(rest),claims:claims.slice(),occ:occ.slice(),wars,fronts,units,companyGroups,logs,battles});if(history.length>(atlasLowMemory()?3:12))history.shift();if(m.occDelta){const d=m.occDelta;S.occ=S.occ.slice(0,d.prefix).concat(d.tail)}Object.assign(S,m.state);window.atlasEconomyDay?.();workerEpoch=epoch;window.atlasVisualTime=old?.oldTime??S.time-86400000;updateClock();setStatus('전선 '+Math.round(m.ms)+'ms'+(job.automatic&&atlasClock.rate&&m.ms>1000/atlasClock.rate?' · 배속 지연':''));const now=performance.now();if(!window.atlasNavigating&&!fingers.size&&(W>720||$('right').classList.contains('open')||!speed)&&(!speed||now-lastPanel>250)){renderInfo();lastPanel=now}
 const period=job.automatic&&atlasClock.rate?1000/atlasClock.rate:360;
