@@ -8103,11 +8103,11 @@ const clip=vectorClip;
  }
  // Game roster validation: uncreated slots cannot be counted as waiting objects.
  function gameAssemblyStatus(w,groups){
-  const assigned={[w.a]:0,[w.b]:0},got={[w.a]:0,[w.b]:0},waiting={[w.a]:0,[w.b]:0},shortfall={[w.a]:0,[w.b]:0};
+  const assigned={[w.a]:0,[w.b]:0},got={[w.a]:0,[w.b]:0},waiting={[w.a]:0,[w.b]:0},shortfall={[w.a]:0,[w.b]:0},lineIds=new Set((w.lines||[]).map(l=>l.id));
   for(const g of groups){
    if(g.autoWar!==w.id||!(g.owner in assigned)||g.eliminated||g.surrendered||!(g.active>0))continue;
    assigned[g.owner]++;
-   if(!g.transferPending&&!g.unplaced&&g.line)got[g.owner]++;else waiting[g.owner]++;
+   if(!g.transferPending&&!g.unplaced&&lineIds.has(g.line))got[g.owner]++;else waiting[g.owner]++;
   }
   for(const side of [w.a,w.b])shortfall[side]=Math.max(0,totalForce(w.mobilization.targets[side])-assigned[side]);
   return {assigned,got,waiting,shortfall,complete:got[w.a]+got[w.b]>0&&waiting[w.a]+waiting[w.b]===0}
@@ -8165,7 +8165,7 @@ const clip=vectorClip;
  }
  function frontlineCount(f){return forceTypes.reduce((n,[k])=>n+(branchProfile[k].front?(f[k]||0):0),0)}
  function mobility(f){let n=0,d=0;for(const [k] of forceTypes)if(branchProfile[k].front){const c=f[k]||0;n+=c*branchProfile[k].mob;d+=c}return d?n/d:1}
- function forcePower(w,side,f=forcesTotal(w,side)){return forceTypes.reduce((n,[k])=>n+(f[k]||0)*branchProfile[k].power,0)*(w.power[side]||100)/300}
+ function forcePower(w,side,f=forcesTotal(w,side)){return forceTypes.reduce((n,[k])=>n+(f[k]||0)*branchProfile[k].power,0)*(w.power?.[side]??100)/300}
 
  function quad(a,b,c,d){const r=[a,b,d,c,a];let area=0;for(let i=1;i<r.length;i++)area+=r[i-1][0]*r[i][1]-r[i][0]*r[i-1][1];return Math.abs(area)>1e-12?[[r]]:null}
  function valid(p,q,w,side){const enemy=side===w.a?w.b:w.a;for(const t of [.1,.25,.5,.75,1]){const c=rawControl(lerp(p,q,t));if(c!==enemy&&c!==side)return false}return true}
@@ -8292,9 +8292,9 @@ const clip=vectorClip;
   }
   const values=cells.map((_,i)=>{
    const f={[w.a]:emptyForce(),[w.b]:emptyForce()},def={[w.a]:0,[w.b]:0},counter={[w.a]:0,[w.b]:0},fire={[w.a]:0,[w.b]:0};
-   for(let j=-1;j<=1;j++){
-    let k=i+j;if(closed)k=(k+count)%count;else if(k<0||k>=count)continue;
-    const weight=j===0?1:.42;
+   const neighborWeights=new Map([[i,1]]);
+   for(const j of [-1,1]){let k=i+j;if(closed)k=(k+count)%count;else if(k<0||k>=count)continue;if(!neighborWeights.has(k))neighborWeights.set(k,.42)}
+   for(const [k,weight] of neighborWeights){
     for(const side of [w.a,w.b]){for(const [type] of forceTypes)f[side][type]+=cells[k][side][type]*weight;def[side]+=guards[k][side]*weight;counter[side]+=anti[k][side]*weight;fire[side]+=fires[k][side]*weight}
    }
    const a=forcePower(w,w.a,f[w.a]),b=forcePower(w,w.b,f[w.b]);
