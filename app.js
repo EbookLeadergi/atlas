@@ -8245,7 +8245,7 @@ return (function wrapper(L){
    function slotAt(p){const n=lookup(p);if(!n)return null;const row=slots.get(n.l.id);return {slot:row[Math.min(row.length-1,Math.floor(n.index/Math.max(1,n.l.p.length-1)*row.length))],distance:n.d}}
    const candidates=[];
    for(const g of groups){
-    if(g.owner!==side||g.autoWar!==w.id||g.eliminated||g.surrendered||g.transferPending||g.isolated||g.autoFollow===false||g.order||!(g.active>0))continue;
+    if(g.owner!==side||g.autoWar!==w.id||g.eliminated||g.surrendered||g.transferPending||g.unplaced||g.isolated||g.autoFollow===false||g.order||!(g.active>0))continue;
     const here=slotAt(g.p),role=g.role||branchRole[g.type];
     if(g.atlasCoverageJob){
      const dest=slotAt(g.atlasCoverageJob.anchor);
