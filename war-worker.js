@@ -7753,7 +7753,7 @@ const clip=vectorClip;
   if(Object.keys(S.warCells).length){const grouped=new Map();for(const [k,v] of Object.entries(S.warCells)){const [x,y]=k.split(',').map(Number),d=.12;if(!grouped.has(v.owner))grouped.set(v.owner,[]);grouped.get(v.owner).push(rect([x*d,y*d,(x+1)*d,(y+1)*d])[0])}for(const [owner,polys] of grouped){let merged=[];try{for(let i=0;i<polys.length;i+=100)merged=union(merged,clip.union(...polys.slice(i,i+100).map(p=>[p])))}catch(e){merged=polys}S.occ.push({owner,polys:merged,warVector:true})}S.warCells={};log('기존 점령 상태 변환','이전 격자 저장을 벡터 영토로 이전','시스템')}
   for(const w of S.wars){w.lines??=null;w.orders??=[];if(w.orders.some(o=>!Array.isArray(o.goal)))w.orders=w.orders.filter(o=>Array.isArray(o.goal));w.stats??={front:0,changes:0};w.taken??={[w.a]:0,[w.b]:0};w.forces??={[w.a]:{inf:24,armor:8,arty:6},[w.b]:{inf:24,armor:8,arty:6}};if(w.companyVersion!==1){for(const f of Object.values(w.forces))for(const k of ['inf','armor','arty'])f[k]=Math.max(0,Math.round((f[k]||0)*3));w.companyVersion=1}for(const f of Object.values(w.forces))for(const [k] of forceTypes)f[k]??=0}
   migrateCompanyEntities();const activeWars=new Set(S.wars.filter(w=>w.active).map(w=>w.id));gamePeaceCleanup();
-  for(const w of S.wars)if(w.active&&w.lines?.length&&(w.autoCompanySignature!==autoSignature(w)||w.companyPlacementVersion!==4)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
+  for(const w of S.wars)if(w.active&&w.lines?.length&&(w.autoCompanySignature!==autoSignature(w)||w.companyPlacementVersion!==5)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
  }
  function seed(w){
   const polys=[];for(const g of G.countries)if(S.base[g.id]===w.a)polys.push(...g.polys);
@@ -7846,6 +7846,10 @@ const clip=vectorClip;
   // Preserve exact order vertices along an unchanged boundary. Remap only if topology/geometry changed.
   function sameBoundary(old,newer){if(old.length!==newer.length)return false;const all= new Set(newer.flatMap(l=>l.p.map(p=>key(p))));const allOld=new Set(old.flatMap(l=>l.p.map(p=>key(p))));return all.size===allOld.size&&[...all].every(k=>allOld.has(k))}
   if(sameBoundary(oldLines,lines)){for(const l of oldLines){const match=lines.find(n=>key(n.p[0])===key(l.p[0]));if(match)l.boundary=match.boundary;l.closed=l.p.length>3&&dist(l.p[0],l.p[l.p.length-1])<1e-6;l.pocket=l.closed?(areaRing(l.p)>0?'a':'b'):null}return oldLines}
+  // Keep component identity for unchanged geometry even if another component changed.
+  const signature=l=>{const p=l.boundary||l.p;return (l.closed?'c':'o')+':'+p.length+':'+p.map(key).join(';')};
+  const priorIds=new Map();for(const l of oldLines){const k=signature(l);if(!priorIds.has(k))priorIds.set(k,[]);priorIds.get(k).push(l.id)}
+  for(const l of lines){const row=priorIds.get(signature(l));if(row?.length)l.id=row.shift()}
   remapOrders(w,oldLines,lines);
   return lines
  }
@@ -8024,17 +8028,20 @@ const clip=vectorClip;
     const u=(i+.5)/Math.max(1,count),phase=sign===1?0:Math.PI,spread=u+.075*(Math.sin(u*Math.PI*4+phase)-Math.sin(phase))/(Math.PI*2),d=clamp(spread,0,1)*total;
     let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
     let l=availableLines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1);
-    const component=i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
+    // The ordinal is only an initial layout hint, never a recurring command for an existing entity.
+    const component=(!g||!g.frontAnchor)&&i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
     if(component){l=component;t=(.19+kidx*.37)%1}
     let p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
     const duty=gameCompanyRole(k,i),withdrawing=w.stance?.[side]==='withdraw',baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
     // Existing formations keep their own local anchor. They do not re-sort along the entire front every day.
-    if(g&&!g.transferPending&&(!g.unplaced||g.deployAnchor)){
+    if(g&&(!g.transferPending||g.frontAnchor)&&(!g.unplaced||g.deployAnchor)){
      const trapped=g.isolated&&byLine.get(g.pocketLine);
      if(trapped){const near=nearest(g.p);l=trapped;if(near?.l.id===trapped.id){p=near.p;n=near.n}else{p=sample(l.p,.5);n=normal(sample(l.p,.49),sample(l.p,.51))}}
      else if(!component){const near=localIndex(g.deployAnchor||g.frontAnchor||g.p);if(near){l=near.l;p=near.p;n=near.n}}
     }
     let target=friendlySlot(p,n,side,sign,lane,owns);
+    // Deadband for numerical jitter; keep the same valid display destination when geometry barely changes.
+    if(g?.autoTarget&&target&&g.line===l.id&&!g.deployAnchor&&dist(g.autoTarget,target)<.008&&owns(g.autoTarget,side))target=g.autoTarget.slice();
     if(!target&&g&&owns(g.p,side))target=g.p.slice();
     if(!g){g={id:'c'+uid(),owner:side,type:k,count:1,p:(target||p).slice(),independent:true,autoWar:w.id,autoFollow:true,war:w.id,line:l.id,order:null,status:'자동 전선 배치',active:personnelSize[k],unplaced:!target};created.push(g)}
     g.role=duty.role;g.defenseLayer=duty.layer;g.war=w.id;g.frontAnchor=p.slice();g.autoTarget=g.transferPending&&g.assemblyRoute?.length?g.assemblyRoute[g.assemblyRoute.length-1]:target;g.corrected=false;delete g.deployAnchor;
@@ -8053,7 +8060,7 @@ const clip=vectorClip;
    }
   }
   if(removed.size)S.companyGroups=S.companyGroups.filter(g=>!removed.has(g.id));if(created.length)S.companyGroups.push(...created);
-  w.autoCompanySignature=autoSignature(w);w.companyPlacementVersion=4
+  w.autoCompanySignature=autoSignature(w);w.companyPlacementVersion=5
  }
 
  function updateCompanyStrength(w){
