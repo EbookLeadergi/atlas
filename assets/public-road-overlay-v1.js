@@ -8,7 +8,7 @@
  function value(bytes){let v=null;fields(bytes,(f,w,r)=>{if(f===1&&w===2){v=utf.decode(r.block());return true}return false});return v}
  function packed(bytes){const r=reader(bytes),a=[];while(r.pos<r.end)a.push(r.v());return a}
  function decode(bytes,z,x,y){
-  const groups=[new Path2D(),new Path2D(),new Path2D()],scale=2**z,places=[];let vertices=0;
+  const groups=[new Path2D(),new Path2D(),new Path2D()],scale=2**z,places=[],traffic=[];let vertices=0;
   const maxVertices=90000,zig=v=>(v%2?-(v+1)/2:v/2);
   fields(new Uint8Array(bytes),(f,w,r)=>{
    if(f!==3||w!==2)return false;
@@ -38,12 +38,15 @@
     let cls='';for(let i=0;i+1<tags.length;i+=2)if(tags[i]===ci){cls=vals[tags[i+1]];break}
     const tier=['motorway','trunk'].includes(cls)?2:['primary','secondary'].includes(cls)?1:['tertiary','minor','service','residential','unclassified','living_street','track','road','path','motorway_link','trunk_link','primary_link','secondary_link','tertiary_link'].includes(cls)?0:-1;
     if(tier<0)continue;
-    const path=groups[tier],g=reader(geometry);let xx=0,yy=0;
+    const path=groups[tier],g=reader(geometry);let xx=0,yy=0,line=null;
     while(g.pos<g.end&&vertices<maxVertices){const c=g.v(),cmd=c%8,count=Math.floor(c/8);if(cmd===7)continue;if(cmd!==1&&cmd!==2||count>100000)break;
-     for(let i=0;i<count;i++){xx+=zig(g.v());yy+=zig(g.v());const lon=(x+xx/extent)/scale*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+yy/extent)/scale)))*180/Math.PI;cmd===1?path.moveTo(lon,lat):path.lineTo(lon,lat);vertices++;if(vertices>=maxVertices)break}
+     for(let i=0;i<count;i++){xx+=zig(g.v());yy+=zig(g.v());const lon=(x+xx/extent)/scale*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+yy/extent)/scale)))*180/Math.PI;cmd===1?path.moveTo(lon,lat):path.lineTo(lon,lat);
+     if(tier>=1){if(cmd===1){if(line?.length>1&&traffic.length<48)traffic.push(line);line=[[lon,lat]]}else if(line&&line.length<128)line.push([lon,lat]);}
+     vertices++;if(vertices>=maxVertices)break}
     }
+    if(line?.length>1&&traffic.length<48)traffic.push(line);
    }return true
-  });return {groups,vertices,places}
+  });return {groups,vertices,places,traffic}
  }
  const cache=new Map(),pending=new Map(),wanted=new Map();let active=0,redraw=null,timer=0,revision=0,smallMode=false;
  function notify(){if(timer)return;timer=setTimeout(()=>{timer=0;revision++;redraw?.()},180)}
