@@ -8357,7 +8357,7 @@ const clip=vectorClip;
  // Proposed map displacement is a ceiling, not an independent source of territory.
  function atlasEntityMotion(w,l,old,next,moved,batch,closed){
   const size=closed?old.length-1:old.length,actual=Array(size).fill(0),plans=[],index=makeCompanyFrontIndex([l]);
-  const groups=batch?.groupIndex?.get(l.id)||S.companyGroups.filter(g=>g.war===w.id&&g.line===l.id);
+  const groups=batch?.groupIndex?(batch.groupIndex.get(l.id)||[]):S.companyGroups.filter(g=>g.war===w.id&&g.line===l.id);
   for(const g of groups){
    if(g.transferPending||g.unplaced||g.eliminated||g.surrendered||!(g.active>0)||g.order||g.autoFollow===false||!branchProfile[g.type]?.front||['guard','reserve','fire'].includes(g.role||branchRole[g.type]))continue;
    const near=index(g.p);if(!near)continue;const j=closed?near.index%size:near.index,side=g.owner===w.a?1:g.owner===w.b?-1:0;
@@ -8384,8 +8384,8 @@ const clip=vectorClip;
  function atlasCommitEntityMotion(w,plans){
   for(const p of plans){
    // Movement outside a committed game polygon is not applied.
-   if(rawControl(p.to)!==p.g.owner)continue;
-   p.g.p=p.to.slice();p.g.gameMotionDay=S.time;p.g.corrected=false;p.g.status='게임 위치 이동';
+   let point=p.to;if(rawControl(point)!==p.g.owner){point=null;for(const t of [.9999,.999,.99,.95,.8,.5]){const q=lerp(p.from,p.to,t);if(rawControl(q)===p.g.owner){point=q;break}}}if(!point||dist(p.from,point)<1e-9)continue;
+   p.g.p=point.slice();p.g.gameMotionDay=S.time;p.g.corrected=false;p.g.status='게임 위치 이동';
   }
  }
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
