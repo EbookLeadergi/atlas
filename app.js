@@ -9205,7 +9205,9 @@ const forces=allocation(w),batch={groups:{[w.a]:[],[w.b]:[]},moves:[]};for(const
   if(!bins)return {n:0,count:0,displayN:0};
   const x=Math.max(0,Math.min(24,t*24)),hour=Math.floor(x+1e-8),now=bins[hour];
   // The cosmetic integer roll-up starts only after the real arrival; never predicts future arrivals.
-  const before=bins[Math.max(0,hour-1)],displayN=hour===24?now.n:Math.floor(before.n+(now.n-before.n)*Math.min(1,(x-hour)*2));
+  let displayN=bins[0].n;
+  for(let h=1;h<=hour;h++){const added=bins[h].n-bins[h-1].n;displayN+=added*Math.min(1,(x-h)/Math.min(3,Math.max(1,24-h)))}
+  displayN=hour===24?now.n:Math.floor(displayN);
   return {...now,displayN:Math.min(now.n,displayN)}
  }
  function visualUnit(a,g,t){
