@@ -8102,9 +8102,9 @@ const clip=vectorClip;
   const grouped=new Map();for(const g of S.companyGroups)if(g.autoWar===w.id||(!g.autoWar&&g.war===w.id)){const key=g.owner+'/'+g.type;let a=grouped.get(key);if(!a)grouped.set(key,a=[]);a.push(g)}
   for(const side of [w.a,w.b])for(const [k] of forceTypes){
    const a=grouped.get(side+'/'+k)||[],r=w.personnel?.[side]?.[k],cap=personnelSize[k];if(!r||!a.length)continue;
-   for(const g of a)g.active=clamp(Math.round(g.active??cap),0,cap);
+   for(const g of a)g.active=g.eliminated||g.surrendered?0:clamp(Math.round(g.active??cap),0,cap);
    const target=Math.min(r.active,a.length*cap),current=a.reduce((n,g)=>n+g.active,0),delta=target-current;
-   if(delta!==0){const weights=a.map(g=>delta<0?g.active:g.isolated||g.eliminated||g.supplyConnected===false?0:cap-g.active),total=weights.reduce((n,v)=>n+v,0);let cumulative=0,done=0;
+   if(delta!==0){const weights=a.map(g=>delta<0?g.active:g.isolated||g.eliminated||g.surrendered||g.supplyConnected===false?0:cap-g.active),total=weights.reduce((n,v)=>n+v,0);let cumulative=0,done=0;
     for(let i=0;i<a.length;i++){cumulative+=weights[i];const n=Math.floor(Math.min(Math.abs(delta),total)*cumulative/Math.max(1,total))-done;done+=n;a[i].active+=Math.sign(delta)*n}
    }
   }
@@ -8280,22 +8280,54 @@ const clip=vectorClip;
   return changed
  }
 
+ // Board topology only: classify disconnected drawn pieces, not real supply routes.
+ const atlasDetachedCache=new WeakMap();
+ function atlasDetachedPieces(w,lines){
+  const open=lines.filter(l=>!l.closed&&l.p.length>1);if(!open.length)return [];
+  const prior=atlasDetachedCache.get(w),base=JSON.stringify(S.base);
+  if(prior&&prior.lines===lines&&prior.occ===S.occ&&prior.n===S.occ.length&&prior.claims===S.claims&&prior.cn===S.claims.length&&prior.geo===G.countries&&prior.base===base)return prior.pieces;
+  const pieces=[],box=lineBounds(lines,.85);if(!box)return pieces;
+  try{
+   const entry=territoryCache.get(w),reusable=entry?.working&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.geo===G.countries&&entry.base===base&&entry.box[0]<=box[0]&&entry.box[1]<=box[1]&&entry.box[2]>=box[2]&&entry.box[3]>=box[3];
+   const limit=reusable?entry.box:box;
+   const areas=reusable?entry.working:{[w.a]:region(w.a,box),[w.b]:region(w.b,box)};
+   for(const side of [w.a,w.b]){
+    const polys=areas[side]||[];if(polys.length<2)continue;
+    const rows=polys.map(poly=>({poly,box:bounds(poly[0]),area:Math.abs(areaRing(poly[0]))})).sort((a,b)=>b.area-a.area);
+    const enemy=side===w.a?w.b:w.a;
+    // Ignore the main piece, crop edges, and pre-existing disconnected legal map pieces.
+    const legalPolys=G.countries.filter(g=>S.base[g.id]===side).flatMap(g=>g.polys||[]);
+    for(const row of rows.slice(1)){
+     const b=row.box;if(b[0]<=limit[0]+1e-6||b[1]<=limit[1]+1e-6||b[2]>=limit[2]-1e-6||b[3]>=limit[3]-1e-6)continue;
+     const border=contactLines([row.poly],areas[enemy]||[]).filter(l=>!l.closed);if(!border.length)continue;
+     // Only a separation within an originally shared legal polygon qualifies.
+     const anchor=row.poly[0][0],main=rows[0].poly[0][0],same=legalPolys.some(p=>{const b=bounds(p[0]);return [anchor,main].every(q=>q[0]>=b[0]-1e-6&&q[0]<=b[2]+1e-6&&q[1]>=b[1]-1e-6&&q[1]<=b[3]+1e-6)});
+     if(!same)continue;
+     const match=makeCompanyFrontIndex(open)(sample(border[0].p,.5));if(match&&match.d<.003)pieces.push({side,poly:row.poly,box:b,l:match.l});
+    }
+   }
+  }catch(e){return []}
+  atlasDetachedCache.set(w,{lines,occ:S.occ,n:S.occ.length,claims:S.claims,cn:S.claims.length,geo:G.countries,base,pieces});return pieces
+ }
  function pocketUnits(w,lines){
-  const pockets=lines.filter(l=>l.closed&&l.p.length>3).map(l=>({l,side:gamePocketSide(w,l),ring:l.boundary||l.p,box:bounds(l.boundary||l.p)}));
+  const pockets=lines.filter(l=>l.closed&&l.p.length>3).map(l=>({l,side:gamePocketSide(w,l),ring:l.boundary||l.p,box:bounds(l.boundary||l.p)})),detached=atlasDetachedPieces(w,lines);
   for(const g of S.companyGroups){if(g.eliminated||g.surrendered||(g.war!==w.id&&g.autoWar!==w.id))continue;
-   const p=pockets.find(x=>x.side===g.owner&&g.p[0]>=x.box[0]&&g.p[0]<=x.box[2]&&g.p[1]>=x.box[1]&&g.p[1]<=x.box[3]&&ringContains(g.p,x.ring));
-   if(p){g.isolated=true;if(g.isolationChecked!==S.time){g.isolationDays=(g.isolationDays||0)+1;g.isolationChecked=S.time}g.pocketLine=p.l.id}else{g.isolated=false;g.isolationDays=0;g.emptySupplyDays=0;g.pocketLine=null;delete g.isolationChecked}
+   const inBox=x=>x.side===g.owner&&g.p[0]>=x.box[0]&&g.p[0]<=x.box[2]&&g.p[1]>=x.box[1]&&g.p[1]<=x.box[3];
+   const p=pockets.find(x=>inBox(x)&&ringContains(g.p,x.ring))||detached.find(x=>inBox(x)&&contains(g.p,[x.poly]));
+   if(p){g.isolated=true;if(g.isolationChecked!==S.time){g.isolationDays=(g.isolationDays||0)+1;g.isolationChecked=S.time}g.pocketLine=p.l.id}else{g.isolated=false;g.isolationDays=0;g.emptySupplyDays=0;g.pocketLine=null;g.pocketCarry=0;delete g.isolationChecked}
   }
  }
  // Abstract sandbox balance; reversible low-readiness state is distinct from removal.
  function gameReadiness(g){return clamp((g.active||0)/Math.max(1,personnelSize[g.type]),0,1)}
  function gamePocketOutcome(g){
   if(!g.isolated||g.eliminated||g.surrendered)return 'hold';
-  return (g.emptySupplyDays||0)>=10&&(g.isolationDays||0)>=14?'surrender':'hold'
+  // A fixed fictional game-turn expiry, independent of real-world attrition models.
+  return (g.isolationDays||0)>=14?'surrender':'hold'
  }
  function pocketAttrition(w){
   let trapped=0,loss=0;for(const g of S.companyGroups){if((g.war!==w.id&&g.autoWar!==w.id)||!g.isolated||g.active<=0)continue;trapped+=g.active;
    const r=w.personnel?.[g.owner]?.[g.type];if(!r)continue;
+   if(g.pocketAttritionDay===S.time)continue;g.pocketAttritionDay=S.time;
    g.emptySupplyDays=(g.supply??1)<=.001?(g.emptySupplyDays||0)+1:0;
    if(gamePocketOutcome(g)==='surrender'){const captured=gameSurrender(w,g);w.surrendered=(w.surrendered||0)+captured;continue}
    const expected=g.active*Math.min(.012,.0015+(g.isolationDays||0)*.0005)*(1-(g.supply??1))+(g.pocketCarry||0),n=Math.min(g.active,r.active,Math.floor(expected));g.pocketCarry=expected-Math.floor(expected);
@@ -8488,4 +8520,4 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  }
 
 let epoch=-1,turnMotion=[],phaseMetrics={};function timedPhase(k,fn){const t=performance.now();try{return fn()}finally{phaseMetrics[k]=(phaseMetrics[k]||0)+performance.now()-t}}
-self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready',build:'6.19.28'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
+self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready',build:'6.19.29'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
