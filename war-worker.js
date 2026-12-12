@@ -8335,6 +8335,8 @@ const clip=vectorClip;
    else r.progress=Math.max(0,r.progress-.025)
   }
  }
+ // Geometric correspondence: a detailed boundary retains its residual offset from the control curve.
+ function atlasBoundaryOffset(p,d0,d1,f){return [p[0]+d0[0]+(d1[0]-d0[0])*f,p[1]+d0[1]+(d1[1]-d0[1])*f]}
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
   const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
@@ -8372,7 +8374,7 @@ const clip=vectorClip;
   for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
    const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
    const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
-   const delta=lerp(d0,d1,f),sa=moved[oi],sb=moved[oi+1],smooth=sa&&sb&&sa===sb?1:0,q=smooth?lerp(next[oi],next[oi+1],f):[p[0]+delta[0],p[1]+delta[1]],side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
+   const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
    if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);if(v)groups[mb===1?w.a:w.b].push(v)}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u)}}}
    animFrom.push(p);animTo.push(q);previous={p,q,side};
   }
