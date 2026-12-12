@@ -7964,7 +7964,7 @@ return (function wrapper(L){
   if(Object.keys(S.warCells).length){const grouped=new Map();for(const [k,v] of Object.entries(S.warCells)){const [x,y]=k.split(',').map(Number),d=.12;if(!grouped.has(v.owner))grouped.set(v.owner,[]);grouped.get(v.owner).push(rect([x*d,y*d,(x+1)*d,(y+1)*d])[0])}for(const [owner,polys] of grouped){let merged=[];try{for(let i=0;i<polys.length;i+=100)merged=union(merged,clip.union(...polys.slice(i,i+100).map(p=>[p])))}catch(e){merged=polys}S.occ.push({owner,polys:merged,warVector:true})}S.warCells={};log('기존 점령 상태 변환','이전 격자 저장을 벡터 영토로 이전','시스템')}
   for(const w of S.wars){w.lines??=null;w.orders??=[];if(w.orders.some(o=>!Array.isArray(o.goal)))w.orders=w.orders.filter(o=>Array.isArray(o.goal));w.stats??={front:0,changes:0};w.taken??={[w.a]:0,[w.b]:0};w.forces??={[w.a]:{inf:24,armor:8,arty:6},[w.b]:{inf:24,armor:8,arty:6}};if(w.companyVersion!==1){for(const f of Object.values(w.forces))for(const k of ['inf','armor','arty'])f[k]=Math.max(0,Math.round((f[k]||0)*3));w.companyVersion=1}for(const f of Object.values(w.forces))for(const [k] of forceTypes)f[k]??=0}
   migrateCompanyEntities();seedGameStandingArmy();const activeWars=new Set(S.wars.filter(w=>w.active).map(w=>w.id));gamePeaceCleanup();
-  for(const w of S.wars)if(w.active&&w.lines?.length&&(w.autoCompanySignature!==autoSignature(w)||w.companyPlacementVersion!==3)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
+  for(const w of S.wars)if(w.active&&w.lines?.length&&(w.autoCompanySignature!==autoSignature(w)||w.companyPlacementVersion!==4)){syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w)}
  }
  function seed(w){
   const polys=[];for(const g of G.countries)if(S.base[g.id]===w.a)polys.push(...g.polys);
@@ -8625,7 +8625,7 @@ return (function wrapper(L){
   for(const g of S.companyGroups){
    if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
    const active=g.active??personnelSize[g.type];if(active<=0||g.eliminated||g.surrendered||g.order?.kind==='landing'&&!rawControl(g.p))continue;
-   const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor?g.frontAnchor:g.p;
+   const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor&&dist(g.p,g.frontAnchor)<.20?g.frontAnchor:g.p;
    let idx=0,best=Infinity;for(let j=0;j<count;j++){const d=dist(anchor,centers[j]);if(d<best){idx=j;best=d}}
    const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
    const strength=active/personnelSize[g.type]*(.35+.65*(g.supply??1)),factor=clamp(1-best/(reach*2),.5,1);
