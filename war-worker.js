@@ -8594,26 +8594,46 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   // Discard transitions whose swept midpoint would leave the two-party region.
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
   if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
-  const groups={[w.a]:[],[w.b]:[]};
-  // Sweep from the true contact boundary, not its simplified control curve.
-  // This prevents thin artificial slivers being stranded between old territory and the new line.
-  if(!moved.some(Boolean))return 0;
-  const exact=l.boundary?.length>=2?l.boundary:old,animFrom=[],animTo=[];
-  const cum=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
-  const ot=cum(old),et=exact===old?ot:atlasOutlineStations(exact,old,ot,cum(exact));
-  let ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
-  let oi=0,ei=0,previous=null,invalidStrip=false;
-  for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
-   const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
-   const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
-   const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
+  // All movement originates at a live company. If a detailed outline has a
+  // bad station correspondence, retry with the already validated local curve.
+  const movement=moved.filter(Boolean).length;if(!movement)return 0;
+  const cumulative=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
+  const ot=cumulative(old);
+  function ribbon(exact){
+   const groups={[w.a]:[],[w.b]:[]},animFrom=[],animTo=[];
+   const et=exact===old?ot:atlasOutlineStations(exact,old,ot,cumulative(exact));
+   const ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
+   let oi=0,ei=0,previous=null,invalidStrip=false;
+   for(const t of ts){
+    while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;
+    while(ei+1<et.length-1&&et[ei+1]<t)ei++;
+    const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
+    const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
+    const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
     if(!p.every(Number.isFinite)||!q.every(Number.isFinite)||dist(p,q)>ATLAS_FRONT_MAX_STEP*1.08){invalidStrip=true;break}
     if(previous&&dist(previous.p,p)>ATLAS_FRONT_MAX_EDGE){invalidStrip=true;break}
-   if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);else if(da>1e-6)invalidStrip=true;if(v)groups[mb===1?w.a:w.b].push(v);else if(db>1e-6)invalidStrip=true}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u);else if(dist(a,c)+dist(b,d)>1e-6)invalidStrip=true}}}
-   animFrom.push(p);animTo.push(q);previous={p,q,side};
+    if(previous){
+     const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;
+     if(ma||mb){
+      if(ma&&mb&&ma!==mb){
+       const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);
+       if(u)groups[ma===1?w.a:w.b].push(u);else if(da>1e-6)invalidStrip=true;
+       if(v)groups[mb===1?w.a:w.b].push(v);else if(db>1e-6)invalidStrip=true;
+      }else{
+       const u=quad(a,b,c,d);
+       if(u)groups[(ma||mb)===1?w.a:w.b].push(u);else if(dist(a,c)+dist(b,d)>1e-6)invalidStrip=true;
+      }
+     }
+    }
+    animFrom.push(p);animTo.push(q);previous={p,q,side};
+   }
+   return invalidStrip?null:{groups,animFrom,animTo}
   }
-  const movement=moved.filter(Boolean).length;
-  if(!movement||invalidStrip){if(invalidStrip)w.rejectedGeometry=(w.rejectedGeometry||0)+1;return 0}
+  const outline=l.boundary?.length>=2?l.boundary:old;
+  let sweep=ribbon(outline);
+  if(!sweep&&outline!==old){sweep=ribbon(old);if(sweep)w.outlineFallback=(w.outlineFallback||0)+1}
+  if(!sweep){w.rejectedGeometry=(w.rejectedGeometry||0)+1;return 0}
+  const {groups,animFrom,animTo}=sweep;
   if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement,animFrom,animTo});return movement}
   const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,localBox=[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001],def=working?localPolys(working[enemy],localBox,rect(localBox)):region(enemy,localBox);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
