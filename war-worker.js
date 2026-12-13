@@ -8257,6 +8257,8 @@ function atlasBattleCasualties(w,lines){
    let rate=(.0011+.0019*clamp(enemy/Math.max(.08,mine),.18,3.2))*(attacking?1.22:.84)*exposure*(branchProfile[g.type]?.loss||1);
    if(!attacking){if(t.river)rate*=.78;if(t.mountain)rate*=.73;if(t.city)rate*=.69;if(t.fort?.owner===g.owner)rate*=.70}
    if(g.isolated)rate*=1.3;
+   const hostileFire=g.owner===w.a?v.fireB:v.fireA;
+   rate*=1+Math.min(.5,Math.max(0,hostileFire)*.12);
    rate*=clamp(1.15-(g.supply??1)*.15,1,1.2);
    const expected=clamp(rate,0,.022)*g.active+(g.combatLossCarry||0);
    const loss=Math.min(g.active,r.active,Math.floor(expected));
