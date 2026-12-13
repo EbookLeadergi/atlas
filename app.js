@@ -8400,10 +8400,21 @@ return (function wrapper(L){
    }
   }
  }
- function personnelSync(w,side){
+ // National manpower pool is shared by all of a country's wars.
+function atlasReserveBank(w,side){
+ S.nationalReserves??={};
+ let bank=S.nationalReserves[side];
+ if(bank&&Number.isFinite(bank.available))return bank;
+ const f=w.mobilization?.targets?.[side]||w.forces?.[side]||emptyForce();
+ const active=forceTypes.reduce((n,[k])=>n+(f[k]||0)*personnelSize[k],0);
+ const ratio=clamp(Number(w.mobilization?.reserveRatio?.[side])||2,1,6);
+ const initial=Math.round(active*ratio);
+ return S.nationalReserves[side]={initial,available:initial,replaced:0}
+}
+function personnelSync(w,side){
   w.personnel??={};const rows=w.personnel[side]??={},f=forcesTotal(w,side);
   for(const [k] of forceTypes){const cap=Math.max(0,Math.round((f[k]||0)*personnelSize[k]));let r=rows[k];
-   if(!r){rows[k]={cap,active:cap,reserve:Math.floor(cap*.5),lost:0,replaced:0,dailyLost:0,dailyReplaced:0,carry:0};continue}
+   if(!r){rows[k]={cap,active:cap,reserve:0,lost:0,replaced:0,dailyLost:0,dailyReplaced:0,carry:0};continue}
    if(cap!==r.cap){r.active=cap>r.cap?Math.min(cap,r.active+cap-r.cap):Math.round(r.active*cap/Math.max(1,r.cap));r.cap=cap}
   }return rows
  }
@@ -8445,7 +8456,7 @@ return (function wrapper(L){
   m.day++;
   for(const side of [w.a,w.b])w.forces[side]={...m.targets[side]};
   syncAutoCompanies(w,false);updateRoadAssembly(w);supplyTick(w);
-  for(const side of [w.a,w.b]){const rows=personnelSync(w,side);for(const r of Object.values(rows)){r.reserve=Math.max(r.reserve,Math.floor(r.cap*(m.reserveRatio?.[side]??.5)));r.dailyLost=0;r.dailyReplaced=0}}
+  for(const side of [w.a,w.b]){const rows=personnelSync(w,side);for(const r of Object.values(rows)){atlasReserveBank(w,side);r.reserve=0;r.dailyLost=0;r.dailyReplaced=0}}
   updateCompanyStrength(w);
   const status=gameAssemblyStatus(w,S.companyGroups);m.rosterStatus=status;
   const complete=status.complete;
@@ -8454,17 +8465,56 @@ return (function wrapper(L){
   return true
  }
 
- function personnelDay(w,lines){
-  const a=personnelSync(w,w.a),b=personnelSync(w,w.b),total=r=>Object.values(r).reduce((n,x)=>n+x.active,0),pa=total(a),pb=total(b);
-  const live=lines.length&&pa>0&&pb>0&&(w.auto[w.a]||w.auto[w.b]);const deficits=new Map();for(const g of S.companyGroups)if((g.autoWar===w.id||g.war===w.id)&&(g.isolated||g.eliminated||g.supplyConnected===false)){const key=g.owner+'/'+g.type;deficits.set(key,(deficits.get(key)||0)+Math.max(0,personnelSize[g.type]-(g.active||0)))}
-  for(const [rows,own,enemy] of [[a,pa,pb],[b,pb,pa]])for(const [k] of forceTypes){const r=rows[k],pressure=enemy/Math.max(1,own+enemy),rate=branchProfile[k].loss;
-   const expected=live?r.active*(.0006+.0032*pressure)*rate+(r.carry||0):0,lost=Math.min(r.active,Math.floor(expected));
-   r.carry=live?expected-Math.floor(expected):0;r.active-=lost;
-   const isolated=deficits.get((rows===a?w.a:w.b)+'/'+k)||0;const add=Math.min(r.reserve,Math.max(0,r.cap-r.active-isolated),Math.max(0,Math.floor(r.cap*.0045)));
-   r.reserve-=add;r.active+=add;r.lost+=lost;r.replaced+=add;r.dailyLost=lost;r.dailyReplaced=add
+ // Only companies in opposed front sectors take daily battle casualties.
+function atlasBattleCasualties(w,lines){
+ const byLine=new Map();
+ for(const g of S.companyGroups){
+  if(g.war!==w.id||!g.line||g.unplaced||g.transferPending||g.eliminated||g.surrendered||!(g.active>0))continue;
+  if(!byLine.has(g.line))byLine.set(g.line,[]);
+  byLine.get(g.line).push(g);
+ }
+ for(const l of lines){
+  const roster=byLine.get(l.id);if(!roster?.length)continue;
+  const model=sectorModel(w,l,byLine);
+  const centers=Array.from({length:model.count},(_,i)=>sample(l.p,(i+.5)/model.count));
+  for(const g of roster){
+   const r=w.personnel?.[g.owner]?.[g.type];if(!r)continue;
+   let idx=0,best=Infinity;
+   for(let i=0;i<centers.length;i++){const d=(g.p[0]-centers[i][0])**2+(g.p[1]-centers[i][1])**2;if(d<best){best=d;idx=i}}
+   if(best>.04)continue;
+   const v=model.values[idx],mine=g.owner===w.a?v.a:v.b,enemy=g.owner===w.a?v.b:v.a;
+   if(enemy<.045||mine+enemy<.1)continue;
+   const attacking=sectorDecision(v,w.auto[w.a],w.auto[w.b]).sign===(g.owner===w.a?1:-1);
+   const role=g.role||branchRole[g.type]||'line',t=v.terrain||{};
+   const exposure=role==='fire'?.23:role==='reserve'?.42:role==='guard'?.58:role==='screen'?.8:1;
+   let rate=(.0011+.0019*clamp(enemy/Math.max(.08,mine),.18,3.2))*(attacking?1.22:.84)*exposure*(branchProfile[g.type]?.loss||1);
+   if(!attacking){if(t.river)rate*=.78;if(t.mountain)rate*=.73;if(t.city)rate*=.69;if(t.fort?.owner===g.owner)rate*=.70}
+   if(g.isolated)rate*=1.3;
+   rate*=clamp(1.15-(g.supply??1)*.15,1,1.2);
+   const expected=clamp(rate,0,.022)*g.active+(g.combatLossCarry||0);
+   const loss=Math.min(g.active,r.active,Math.floor(expected));
+   g.combatLossCarry=expected-Math.floor(expected);
+   if(!loss)continue;
+   g.active-=loss;r.active-=loss;r.lost+=loss;r.dailyLost=(r.dailyLost||0)+loss;
+   if(!g.active){g.eliminated=true;g.unplaced=true;g.line=null;g.order=null;g.transferPending=false;g.status='전투 불능'}
+   else if(loss>=2)g.status='전투 손실 '+loss+'명';
   }
  }
- function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return f;const r={};for(const [k] of forceTypes){const p=rows[k];r[k]=(f[k]||0)*(p?.cap?p.active/p.cap:0)}return r}
+}
+function personnelDay(w,lines){
+ for(const side of [w.a,w.b]){
+  const rows=personnelSync(w,side),bank=atlasReserveBank(w,side);
+  for(const [k] of forceTypes){
+   const r=rows[k];r.dailyLost=0;r.dailyReplaced=0;
+   const arrivals=Math.min(bank.available,Math.max(0,r.cap-r.active),Math.floor(r.cap*.0045));
+   if(!arrivals)continue;
+   bank.available-=arrivals;bank.replaced+=arrivals;
+   r.active+=arrivals;r.replaced+=arrivals;r.dailyReplaced=arrivals;
+  }
+ }
+ atlasBattleCasualties(w,lines)
+}
+function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return f;const r={};for(const [k] of forceTypes){const p=rows[k];r[k]=(f[k]||0)*(p?.cap?p.active/p.cap:0)}return r}
 
  const totalForce=f=>f?forceTypes.reduce((n,[k])=>n+(f[k]||0),0):0,emptyForce=()=>Object.fromEntries(forceTypes.map(([k])=>[k,0]));
  function forcesTotal(w,side){const f={...emptyForce(),...w.forces[side]};for(const g of S.companyGroups)if(g.owner===side&&g.war===w.id&&w.active&&!g.autoWar&&!g.eliminated)f[g.type]+=g.count;return f}
