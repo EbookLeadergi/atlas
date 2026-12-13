@@ -8828,7 +8828,7 @@ function automaticArmyPreset(id,exclude=null,defending=false){
   // An abstract siege meter reduces the city bonus over subsequent game days.
   if(t.city)defenseBonus=1+(defenseBonus-1)*(1-clamp(v.siege||0,0,1)*.75);
   const fort=t.fort;if(fort&&v.fortSide===defender){defenseBonus*=1+.22*fort.level*fort.integrity;move*=1/(1+.28*fort.level*fort.integrity)}const specialist=attacker===1?v.specialA:v.specialB;if(t.mountain&&specialist>0){defenseBonus=1+(defenseBonus-1)*(1-.25*specialist);move=Math.min(1,move*(1+.35*specialist))}
-  const a=attack*(attackIsolated?.80:1),b=defense*defenseBonus*(isolated?.80:1);
+  const a=attack*(attackIsolated?.80:1)*(isolated?1.15:1),b=defense*defenseBonus*(isolated?.80:1);
   return {pressure:(a-b)/Math.max(.001,a+b),move,defenseBonus}
  }
 
@@ -8860,7 +8860,12 @@ function automaticArmyPreset(id,exclude=null,defending=false){
    const ratio=(a-b)/Math.max(.001,a+b),pressure=clamp(ratio+bias*(1-Math.abs(ratio)),-1,1);
    const terrain=gameTerrain(p),cityKey=terrain.city?.id,side=gamePocketSide(w,l);return {a,b,pressure,guardA:def[w.a],guardB:def[w.b],fireA:fire[w.a],fireB:fire[w.b],scoutA:f[w.a].recon,scoutB:f[w.b].recon,antiA:counter[w.a],antiB:counter[w.b],armorA:f[w.a].lt+f[w.a].armor+f[w.a].ht,armorB:f[w.b].lt+f[w.b].armor+f[w.b].ht,withdrawA:w.stance?.[w.a]==='withdraw',withdrawB:w.stance?.[w.b]==='withdraw',terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:side===w.a?1:side===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(f[w.a]),frontB:frontlineCount(f[w.b]),mobA:mobility(f[w.a]),mobB:mobility(f[w.b]),specialA:f[w.a].mountain/Math.max(1,frontlineCount(f[w.a])),specialB:f[w.b].mountain/Math.max(1,frontlineCount(f[w.b]))}
   });
-  return {count,len,closed,values,at(t){
+  for(let i=0;i<values.length;i++){
+    const left=values[closed?(i+count-1)%count:Math.max(0,i-1)],right=values[closed?(i+1)%count:Math.min(count-1,i+1)];
+    values[i].safeA=![left,right].some(n=>n.frontA<.12&&n.b>.12&&n.b>n.a*.75);
+    values[i].safeB=![left,right].some(n=>n.frontB<.12&&n.a>.12&&n.a>n.b*.75);
+   }
+   return {count,len,closed,values,at(t){
    const x=clamp(t,0,1)*count-.5,i=Math.floor(x),r=x-i;
    const get=k=>values[closed?(k+count)%count:clamp(k,0,count-1)];
    const a=get(i),b=get(i+1),mix=k=>a[k]*(1-r)+b[k]*r;
@@ -8872,7 +8877,7 @@ function automaticArmyPreset(id,exclude=null,defending=false){
   if(v.a+v.b<=1e-9)return {sign:0,step:0};
   // Compare the two abstract attack/defense outcomes instead of treating attack and defense equally.
   const a=gameCombatModifiers(v,1),b=gameCombatModifiers(v,-1);
-  const sign=a.pressure>.07&&autoA&&v.frontA>.001?1:b.pressure>.07&&autoB&&v.frontB>.001?-1:0;
+  const sign=a.pressure>.07&&autoA&&v.frontA>.001&&(v.safeA!==false||v.pocketSide===-1)?1:b.pressure>.07&&autoB&&v.frontB>.001&&(v.safeB!==false||v.pocketSide===1)?-1:0;
   if(!sign)return {sign:0,step:0,defense:true};
   const m=sign===1?a:b,gap=clamp((m.pressure-.07)/.93,0,1),mob=sign===1?v.mobA:v.mobB,front=sign===1?v.frontA:v.frontB;
   // Fictional game balance curve, independent of any actual military movement model.
