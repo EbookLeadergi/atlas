@@ -85,7 +85,7 @@ if(tab==='nation'&&c){change('nname',v=>{snapshot();c.name=v||c.name;refresh()})
 function battleHTML(bs){return bs.map(b=>`<div class="item" data-battle="${b.id}"><small>${b.date} · ${esc(b.terrain)}</small><br><b>${esc(b.name)}</b><p class="muted">모의 손실 ${num(b.loss)}명 · ${b.won?'진행':'교착'}</p></div>`).join('')||'<small>시간을 진행하면 기록이 생성됩니다.</small>'}function wireItems(){document.querySelectorAll('[data-front]').forEach(e=>e.onclick=()=>{chosen={type:'front',id:e.dataset.front};selectTab('front');draw()});document.querySelectorAll('[data-battle]').forEach(e=>e.onclick=()=>{let b=S.battles.find(x=>x.id===e.dataset.battle);view={lon:b.p[0],lat:b.p[1],z:Math.max(50,view.z)};draw();toast(b.name+' · '+b.date)})}
 function createNation(puppet){modal(puppet?'점령지 통치체 생성':'국가 생성',field('국가명','dname',puppet?'프로이센 임시정부':'새 국가','text')+'<div class="field"><label>국가 프리셋 (명칭만)</label><select id="dpre"><option>사용자 지정</option><option>프로이센</option><option>리투아니아</option><option>폴란드</option><option>비시 프랑스</option><option>우크라이나</option></select></div><div class="field"><label>지도 색상</label><input id="dcolor" type="color" value="#a3a88a"></div><small>생성 후 보조 분할을 적용하거나 직접 영토를 그리세요.</small>',()=>{snapshot();let parent=puppet?actor:null,n=$('dpre').value;actor=newCountry(n==='사용자 지정'?$('dname').value:n,$('dcolor').value,puppet?country(parent)?.alliance||'':'','수동',parent);commit(puppet?'괴뢰국 수립':'국가 창설',name(actor));setTool('claim');selectTab('nation')})}
 function presetUI(){let rs=presetRegions();$('presetlist').innerHTML=rs.map((r,i)=>`<div class="item"><b>${esc(r.name)}</b><div class="row"><button class="mini fill" data-apply="${i}">선택 국가에 양도</button><button class="mini" data-goto="${i}">보기</button></div></div>`).join('');document.querySelectorAll('[data-apply]').forEach(e=>e.onclick=()=>{let r=rs[+e.dataset.apply];if(actor)applyRegion(regionPolys(r),actor,'claim')});document.querySelectorAll('[data-goto]').forEach(e=>e.onclick=()=>{let r=regionPolys(rs[+e.dataset.goto])[0]?.[0];if(!r?.length)return;let p=r.reduce((a,b)=>[a[0]+b[0]/r.length,a[1]+b[1]/r.length],[0,0]);view={lon:p[0],lat:p[1],z:42};draw()})}
-function atlasPaintGameClock(time=S.time){const d=new Date(time),label=d.toISOString().slice(0,10)+' / '+String(d.getUTCHours()).padStart(2,'0')+':00';if($('date').textContent!==label)$('date').textContent=label}
+let atlasClockHour=-Infinity;function atlasPaintGameClock(time=S.time){const hour=Math.floor(time/3600000);if(hour===atlasClockHour)return;const d=new Date(time),label=d.toISOString().slice(0,10)+' / '+String(d.getUTCHours()).padStart(2,'0')+':00';const el=$('date');if(el.textContent!==label)el.textContent=label;atlasClockHour=hour}
 function updateClock(){atlasPaintGameClock(window.atlasVisualTime??S.time);$('runstatus').textContent=speed?'시간 진행 '+speed+'×':'일시정지';document.querySelectorAll('[data-speed]').forEach(b=>b.classList.toggle('active',+b.dataset.speed===speed))}function refresh(){if(!S)return;if(!country(actor))actor=S.countries[0]?.id||'';$('actor').innerHTML=options([...S.countries].sort((a,b)=>a.name.localeCompare(b.name,'ko')),actor);updateClock();renderInfo();presetUI();draw()}
 function atlasReadSave(raw){
  if(!raw)return null;try{const x=JSON.parse(raw),w=x?.S;
@@ -9176,7 +9176,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  }
 
  // Lightweight independent live labels; integers interpolate between committed game days.
- let assemblyOverlay=null,assemblyLabels=new Map(),assemblyFrame=0;
+ let assemblyOverlay=null,assemblyLabels=new Map(),assemblyFrame=0,assemblyLastPaint=-Infinity;
  function assemblyValue(w,side,now){
   if(!w?.active)return null;
   const target=forceTypes.reduce((n,[k])=>n+((w.mobilization?.phase==='assembly'?w.mobilization.targets[side]:w.forces[side])?.[k]||0)*personnelSize[k],0);
@@ -9188,17 +9188,17 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   if(!assemblyOverlay){assemblyOverlay=document.createElement('div');assemblyOverlay.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2';C.parentElement.append(assemblyOverlay)}
   const present=new Set();for(const {b,x,y} of items){const key=b.warId+'/'+b.side;present.add(key);let row=assemblyLabels.get(key);
    if(!row){const el=document.createElement('div');el.style.cssText='position:absolute;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;color:#fff9e6;font:750 12px system-ui;text-shadow:0 1px 2px #172323,1px 0 #172323,-1px 0 #172323';const n=document.createElement('span'),sub=document.createElement('small');sub.style.cssText='display:block;font-size:9px;color:#f1d3bf';el.append(n,sub);assemblyOverlay.append(el);row={el,n,sub,id:b.warId,side:b.side,national:b.national};assemblyLabels.set(key,row)}
-   row.national=b.national;row.el.style.left=x+'px';row.el.style.top=(y+4)+'px';row.el.style.borderTop='1px solid '+color(b.side)
+   row.national=b.national;const left=x+'px',top=(y+4)+'px',border='1px solid '+color(b.side);if(row.left!==left){row.el.style.left=left;row.left=left}if(row.top!==top){row.el.style.top=top;row.top=top}if(row.border!==border){row.el.style.borderTop=border;row.border=border}
   }
   for(const [key,row] of assemblyLabels)if(!present.has(key)){row.el.remove();assemblyLabels.delete(key)}
-  assemblyPulse(performance.now())
+  const now=performance.now();if(!window.atlasUnitPosition||window.atlasVisualTime>=S.time||now-assemblyLastPaint>=50){assemblyLastPaint=now;assemblyPulse(now)}
  }
  function assemblyPulse(now){
   const active=new Map((S?.wars||[]).filter(w=>w.active).map(w=>[w.id,w]));
   const cache=new Map(),value=(id,side)=>{const key=id+'/'+side;if(!cache.has(key))cache.set(key,assemblyValue(active.get(id),side,now));return cache.get(key)};
   if(assemblyOverlay)assemblyOverlay.style.visibility=window.atlasNavigating?'hidden':'visible';
-  for(const [key,row] of assemblyLabels){const v=value(row.id,row.side);if(!v){row.el.remove();assemblyLabels.delete(key);continue}row.n.textContent=num(v.displayN??v.n);row.sub.textContent='도착 '+num(v.count)+'중대 · 목표 '+num(v.target)+'명 · 국가 '+num(row.national)}
-  for(const el of document.querySelectorAll('[data-assembly-war]')){const v=value(el.dataset.assemblyWar,el.dataset.assemblySide);if(v)el.textContent=num(el.dataset.assemblyKind==='count'?v.count:(v.displayN??v.n))}
+  for(const [key,row] of assemblyLabels){const v=value(row.id,row.side);if(!v){row.el.remove();assemblyLabels.delete(key);continue}const n=num(v.displayN??v.n),sub='도착 '+num(v.count)+'중대 · 목표 '+num(v.target)+'명 · 국가 '+num(row.national);if(row.n.textContent!==n)row.n.textContent=n;if(row.sub.textContent!==sub)row.sub.textContent=sub}
+  for(const el of document.querySelectorAll('[data-assembly-war]')){const v=value(el.dataset.assemblyWar,el.dataset.assemblySide);if(v){const label=num(el.dataset.assemblyKind==='count'?v.count:(v.displayN??v.n));if(el.textContent!==label)el.textContent=label}}
  }
 
  function drawFrontPersonnel(){
@@ -9366,9 +9366,9 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
    for(const row of rows.values()){ctx.strokeStyle=color(row[0].g.owner);ctx.globalAlpha=.75;ctx.lineWidth=1.2;ctx.setLineDash(row[0].g.defenseLayer===1?[4,3]:[2,4]);ctx.beginPath();for(let i=0;i<row.length;i++){const q=row[i].q;if(!i||dist(q,row[i-1].q)>55)ctx.moveTo(q[0]-3,q[1]);else ctx.lineTo(...q);ctx.lineTo(q[0]+3,q[1])}ctx.stroke()}
    ctx.globalAlpha=1;ctx.setLineDash([]);
   }
-  for(const g of groups)if(selectedCompanies.has(g.id))show(g,true);
-  for(const g of groups)if(!selectedCompanies.has(g.id)&&g.transferPending)show(g,false);
-  for(const g of groups)if(!selectedCompanies.has(g.id)&&!g.transferPending)show(g,false);
+  if(selectedCompanies.size)for(const g of groups){if(visibleCompanyHits.length>=limit)break;if(selectedCompanies.has(g.id))show(g,true)}
+  for(const g of groups){if(visibleCompanyHits.length>=limit)break;if(g.transferPending&&!selectedCompanies.has(g.id))show(g,false)}
+  for(const g of groups){if(visibleCompanyHits.length>=limit)break;if(!g.transferPending&&!selectedCompanies.has(g.id))show(g,false)}
   if(selectedCompanies.size===1){const g=groups.find(g=>selectedCompanies.has(g.id));if(g?.order&&g.order.kind!=='move')strokeLine([g.p,...g.order.points.slice(g.order.index||0)],'#f8e5a1',1.3,[4,3])}
   paintRoadTraffic();updateFireFx(shots);drawFrontPersonnel();window.atlasVisibleMarkerCount=visibleCompanyHits.length;ctx.restore()
  }
@@ -9525,7 +9525,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  }
  function drawFrame(a,t){
   if(current!==a)return;if(a.camera!==camera()||a.world!==S||tool!=='select'||fingers.size){finish();return}
-  for(const m of a.moves)for(let i=0;i<m.from.length;i++){m.mid[i][0]=m.from[i][0]+(m.to[i][0]-m.from[i][0])*t;m.mid[i][1]=m.from[i][1]+(m.to[i][1]-m.from[i][1])*t}const main=ctx;atlasScreenTransform();ctx.save();ctx.lineJoin='round';ctx.lineCap='round';ctx.drawImage(oldGround,0,0,W,H);
+  for(const m of a.moves)for(let i=0;i<m.from.length;i++){m.mid[i][0]=m.from[i][0]+(m.to[i][0]-m.from[i][0])*t;m.mid[i][1]=m.from[i][1]+(m.to[i][1]-m.from[i][1])*t}const main=ctx;atlasScreenTransform();ctx.save();ctx.lineJoin='round';ctx.lineCap='round';if(t<1)ctx.drawImage(oldGround,0,0,W,H);
   // One continuous contour for a moving map edge. No marker brushes or global double exposure.
   if(t>=1){ctx.drawImage(newGround,0,0,W,H)}
   else if(t>0&&a.moves.length&&layers.occupation){
@@ -9533,12 +9533,8 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
    for(const m of a.moves){const p=m.from,q=m.mid;
     // Each local swept segment gets its own tiny polygon. Never connect distant
     // orientation runs into one large artificial rectangle on the screen.
-    const world=m.worldFrom,worldTo=m.worldTo;
-    for(let j=1;j<p.length;j++){
-     if(dist(world[j-1],world[j])>.095||dist(worldTo[j-1],worldTo[j])>.095)continue;
-     if(dist(world[j-1],worldTo[j-1])>.034||dist(world[j],worldTo[j])>.034)continue;
+    for(const j of m.validSegments){
      const a=p[j-1],b=p[j],c=q[j],d=q[j-1];
-     if(![a,b,c,d].every(x=>x.every(Number.isFinite)))continue;
      const cross=(b[0]-a[0])*(d[1]+c[1]-a[1]-b[1])-(b[1]-a[1])*(d[0]+c[0]-a[0]-b[0]);
      if(Math.abs(cross)<1e-8)continue;
      ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.lineTo(...d);ctx.closePath()
@@ -9552,9 +9548,9 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   window.atlasArrivalDisplay=(id,side)=>counterAt(a.arrivals.bins.get(id+'/'+side),t);
   window.atlasUnitPosition=g=>visualUnit(a,g,t);window.atlasVisibleFrameGroups=a.visibleGroups;try{window.atlasPaintCompanies?.()}finally{window.atlasVisibleFrameGroups=null;window.atlasUnitPosition=null;ctx.restore();ctx=main}
  }
- function prepare(){finish(false);if(window.atlasNavigating||fingers.size||tool!=='select'||!W||!H)return null;const viewKey=[C.width,C.height,W,H,view.lon,view.lat,view.z].join('/');if(mapBaseKey.startsWith(viewKey+'/')&&mapBaseState===S&&mapBaseGeo===G.countries&&mapBaseClaims===S.claims&&(!layers.occupation||!S.occ.length||mapOccRef===S.occ&&mapOccCount===S.occ.length&&mapOccKey.startsWith(viewKey+'/')))copyGround(oldGround);else capture(oldGround,false);return {preparedAt:performance.now(),camera:camera(),world:S,oldTime:S.time,wars:S.wars||[],unitStates:new Map((S.companyGroups||[]).map(g=>[g.id,{...g,p:g.p.slice()}])),units:new Map((S.companyGroups||[]).map(g=>[g.id,g.p.slice()]))}}
- function begin(old,m,duration){idleClockToken++;if(!old||old.camera!==camera()||fingers.size||tool!=='select'){draw();playIdleClock(duration);return}const motion=m.motion||[],moved=new Set(motion.map(x=>x.war+'/'+x.id));const moves=motion.map(x=>{const from=x.from.map(project),to=x.to.map(project);return{from,to,worldFrom:x.from,worldTo:x.to,closed:x.closed,mid:from.map(v=>v.slice())}}).filter(x=>x.from.length===x.to.length&&x.worldFrom.every((p,i)=>dist(p,x.worldTo[i])<=.034)&& (visible(x.from)||visible(x.to)));const lines=ws=>ws.filter(w=>w.active).flatMap(w=>(w.lines||[]).map(l=>({id:w.id+'/'+l.id,p:(l.boundary||l.p).map(project),closed:l.closed}))).filter(l=>visible(l.p));const final=lines(S.wars||[]),byFinal=new Map(final.map(l=>[l.id,l])),still=lines(old.wars).filter(l=>!moved.has(l.id)),unchanged=new Set(still.filter(l=>{const n=byFinal.get(l.id);return n&&n.closed===l.closed&&n.p.length===l.p.length&&l.p.every((p,i)=>dist(p,n.p[i])<.01)}).map(l=>l.id));const unitChange=(S.companyGroups||[]).some(g=>!old.units.has(g.id)||dist(old.units.get(g.id),g.p)>1e-8||arrived(old.unitStates.get(g.id))!==arrived(g));if(!m.occDelta&&!moves.length&&!unitChange){draw();playIdleClock(duration);return}
-  capture(newGround,true);const arrivals=buildArrivalTimeline(old.unitStates,S.companyGroups||[]);const visibleGroups=(S.companyGroups||[]).filter(g=>atlasFrameCandidate(g,old.unitStates.get(g.id),project,W,H));const a={...old,moves,still,final,unchanged,arrivals,visibleGroups,start:performance.now(),duration:Math.max(16,duration)};current=a;const id=++serial;drawFrame(a,0);function loop(now){if(serial!==id||current!==a)return;const t=clamp((now-a.start)/a.duration,0,1);if(t>=1){drawFrame(a,1);finish(false);if(!speed)draw();return}if(!a.lastFrame||now-a.lastFrame>=((atlasLowMemory()||speed>=4)?16:8)){const started=performance.now(),gap=a.lastFrame?now-a.lastFrame:null;a.lastFrame=now;drawFrame(a,t);const elapsed=performance.now()-started;window.atlasFrameStats={cost:window.atlasFrameStats?window.atlasFrameStats.cost*.85+elapsed*.15:elapsed,gap:gap?(window.atlasFrameStats?.gap?window.atlasFrameStats.gap*.85+gap*.15:gap):window.atlasFrameStats?.gap,at:now}}if(current===a)requestAnimationFrame(loop)}requestAnimationFrame(loop)
+ function prepare(){finish(false);if(window.atlasNavigating||fingers.size||tool!=='select'||!W||!H)return null;const viewKey=[C.width,C.height,W,H,view.lon,view.lat,view.z].join('/');if(mapBaseKey.startsWith(viewKey+'/')&&mapBaseState===S&&mapBaseGeo===G.countries&&mapBaseClaims===S.claims&&(!layers.occupation||!S.occ.length||mapOccRef===S.occ&&mapOccCount===S.occ.length&&mapOccKey.startsWith(viewKey+'/')))copyGround(oldGround);else capture(oldGround,false);return {preparedAt:performance.now(),camera:camera(),world:S,oldTime:S.time,wars:S.wars||[],unitStates:new Map((S.companyGroups||[]).map(g=>[g.id,{...g,p:g.p.slice()}]))}}
+ function begin(old,m,duration){idleClockToken++;if(!old||old.camera!==camera()||fingers.size||tool!=='select'){draw();playIdleClock(duration);return}const motion=m.motion||[],moved=new Set(motion.map(x=>x.war+'/'+x.id));const moves=motion.map(x=>{const from=x.from.map(project),to=x.to.map(project);return{from,to,worldFrom:x.from,worldTo:x.to,closed:x.closed,mid:from.map(v=>v.slice())}}).filter(x=>x.from.length===x.to.length&&x.worldFrom.every((p,i)=>dist(p,x.worldTo[i])<=.034)&& (visible(x.from)||visible(x.to)));const lines=ws=>ws.filter(w=>w.active).flatMap(w=>(w.lines||[]).map(l=>({id:w.id+'/'+l.id,p:(l.boundary||l.p).map(project),closed:l.closed}))).filter(l=>visible(l.p));for(const move of moves){const p=move.from,q=move.to,w=move.worldFrom,v=move.worldTo;move.validSegments=[];for(let j=1;j<p.length;j++){if(dist(w[j-1],w[j])>.095||dist(v[j-1],v[j])>.095||dist(w[j-1],v[j-1])>.034||dist(w[j],v[j])>.034)continue;if(![p[j-1],p[j],q[j-1],q[j]].every(x=>x.every(Number.isFinite)))continue;move.validSegments.push(j)}}const final=lines(S.wars||[]),still=lines(old.wars).filter(l=>!moved.has(l.id));const unitChange=(S.companyGroups||[]).some(g=>!old.unitStates.has(g.id)||dist(old.unitStates.get(g.id).p,g.p)>1e-8||arrived(old.unitStates.get(g.id))!==arrived(g));if(!m.occDelta&&!moves.length&&!unitChange){draw();playIdleClock(duration);return}
+  capture(newGround,true);const arrivals=buildArrivalTimeline(old.unitStates,S.companyGroups||[]);const visibleGroups=(S.companyGroups||[]).filter(g=>atlasFrameCandidate(g,old.unitStates.get(g.id),project,W,H));const a={...old,moves,still,final,arrivals,visibleGroups,start:performance.now(),duration:Math.max(16,duration)};current=a;const id=++serial;drawFrame(a,0);function loop(now){if(serial!==id||current!==a)return;const t=clamp((now-a.start)/a.duration,0,1);if(t>=1){drawFrame(a,1);finish(false);if(!speed)draw();return}if(!a.lastFrame||now-a.lastFrame>=((atlasLowMemory()||speed>=4)?16:8)){const started=performance.now(),gap=a.lastFrame?now-a.lastFrame:null;a.lastFrame=now;drawFrame(a,t);const elapsed=performance.now()-started;window.atlasFrameStats={cost:window.atlasFrameStats?window.atlasFrameStats.cost*.85+elapsed*.15:elapsed,gap:gap?(window.atlasFrameStats?.gap?window.atlasFrameStats.gap*.85+gap*.15:gap):window.atlasFrameStats?.gap,at:now}}if(current===a)requestAnimationFrame(loop)}requestAnimationFrame(loop)
  }
  window.atlasAnimation={prepare,begin,finish,complete:()=>{if(current){drawFrame(current,1);finish(false)}},active:()=>!!current};
  // A real UI/viewport redraw takes precedence over playback; automatic frame rendering does not call draw().
