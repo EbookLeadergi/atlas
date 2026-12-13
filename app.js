@@ -8970,27 +8970,47 @@ function automaticArmyPreset(id,exclude=null,defending=false){
   // Discard transitions whose swept midpoint would leave the two-party region.
   for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
   if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
-  const groups={[w.a]:[],[w.b]:[]};
-  // Sweep from the true contact boundary, not its simplified control curve.
-  // This prevents thin artificial slivers being stranded between old territory and the new line.
-  if(!moved.some(Boolean))return 0;
-  const exact=l.boundary?.length>=2?l.boundary:old;
-  const cum=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
-  const ot=cum(old),et=exact===old?ot:atlasOutlineStations(exact,old,ot,cum(exact));
-  let ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
-  let oi=0,ei=0,previous=null,invalidStrip=false;
-  for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
-   const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
-   const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
-   const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
+  // All movement originates at a live company. If a detailed outline has a
+  // bad station correspondence, retry with the already validated local curve.
+  const movement=moved.filter(Boolean).length;if(!movement)return 0;
+  const cumulative=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
+  const ot=cumulative(old);
+  function ribbon(exact){
+   const groups={[w.a]:[],[w.b]:[]},animFrom=[],animTo=[];
+   const et=exact===old?ot:atlasOutlineStations(exact,old,ot,cumulative(exact));
+   const ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
+   let oi=0,ei=0,previous=null,invalidStrip=false;
+   for(const t of ts){
+    while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;
+    while(ei+1<et.length-1&&et[ei+1]<t)ei++;
+    const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
+    const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
+    const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
     if(!p.every(Number.isFinite)||!q.every(Number.isFinite)||dist(p,q)>ATLAS_FRONT_MAX_STEP*1.08){invalidStrip=true;break}
     if(previous&&dist(previous.p,p)>ATLAS_FRONT_MAX_EDGE){invalidStrip=true;break}
-   if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);else if(da>1e-6)invalidStrip=true;if(v)groups[mb===1?w.a:w.b].push(v);else if(db>1e-6)invalidStrip=true}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u);else if(dist(a,c)+dist(b,d)>1e-6)invalidStrip=true}}}
-   previous={p,q,side};
+    if(previous){
+     const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;
+     if(ma||mb){
+      if(ma&&mb&&ma!==mb){
+       const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);
+       if(u)groups[ma===1?w.a:w.b].push(u);else if(da>1e-6)invalidStrip=true;
+       if(v)groups[mb===1?w.a:w.b].push(v);else if(db>1e-6)invalidStrip=true;
+      }else{
+       const u=quad(a,b,c,d);
+       if(u)groups[(ma||mb)===1?w.a:w.b].push(u);else if(dist(a,c)+dist(b,d)>1e-6)invalidStrip=true;
+      }
+     }
+    }
+    animFrom.push(p);animTo.push(q);previous={p,q,side};
+   }
+   return invalidStrip?null:{groups,animFrom,animTo}
   }
-  const movement=moved.filter(Boolean).length;
-  if(!movement||invalidStrip){if(invalidStrip)w.rejectedGeometry=(w.rejectedGeometry||0)+1;return 0}
-  if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement});return movement}
+  const outline=l.boundary?.length>=2?l.boundary:old;
+  let sweep=ribbon(outline);
+  if(!sweep&&outline!==old){sweep=ribbon(old);if(sweep)w.outlineFallback=(w.outlineFallback||0)+1}
+  if(!sweep){w.rejectedGeometry=(w.rejectedGeometry||0)+1;return 0}
+  const {groups,animFrom,animTo}=sweep;
+  if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement,animFrom,animTo});return movement}
   const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,localBox=[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001],def=working?localPolys(working[enemy],localBox,rect(localBox)):region(enemy,localBox);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
   if(!patches.length)return 0;
@@ -9040,8 +9060,6 @@ function automaticArmyPreset(id,exclude=null,defending=false){
  }
  const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);const stale=atlasValidateAssignments(w,lines);if(mobilizationDay(w,lines))continue;if(stale&&lines.length)syncAutoCompanies(w,false);gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
 const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=commitBatch(w,batch,working);if(w.stats.changes){compactWar(w);reconcile(w,lines,entry?.box||beforeBox,working)}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w);
-   const finalLines=w.lines||[];
-   for(let i=turnMotion.length-1;i>=0;i--)if(turnMotion[i].war===w.id&&!atlasMotionFollowsFront(turnMotion[i],finalLines))turnMotion.splice(i,1);
   }}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
  tick=function(){const f=refresh;refresh=()=>{};try{legacyTick();warTurn();window.atlasEconomyDay?.()}finally{refresh=f}updateClock();const panel=$('right');if(W>720||panel.classList.contains?.('open')||!speed)renderInfo();draw()};$('step').onclick=tick;
  function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(w.mobilization?.phase==='assembly'){toast('병력 집결이 끝난 뒤 명령을 지정하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;speed=0;updateClock();setTool('waroffense')}
