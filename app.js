@@ -9466,10 +9466,18 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   else if(t>0&&a.moves.length&&layers.occupation){
    ctx.save();ctx.beginPath();
    for(const m of a.moves){const p=m.from,q=m.mid;
-    // Split only at orientation changes, not individual vertices, to avoid cancellation in the fill rule.
-    let start=0,orientation=0;
-    const emit=(lo,hi,sign)=>{if(hi<=lo||!sign)return;const first=sign>0?p:q,last=sign>0?q:p;ctx.moveTo(...first[lo]);for(let j=lo+1;j<=hi;j++)ctx.lineTo(...first[j]);for(let j=hi;j>=lo;j--)ctx.lineTo(...last[j]);ctx.closePath()};
-    for(let j=1;j<p.length;j++){const u=p[j-1],v=p[j],r=q[j-1],z=q[j],cross=(v[0]-u[0])*(r[1]+z[1]-u[1]-v[1])-(v[1]-u[1])*(r[0]+z[0]-u[0]-v[0]),sign=Math.abs(cross)<1e-8?0:Math.sign(cross);if(sign&&orientation&&sign!==orientation){emit(start,j-1,orientation);start=j-1}if(sign)orientation=sign}emit(start,p.length-1,orientation)
+    // Each local swept segment gets its own tiny polygon. Never connect distant
+    // orientation runs into one large artificial rectangle on the screen.
+    const world=m.worldFrom,worldTo=m.worldTo;
+    for(let j=1;j<p.length;j++){
+     if(dist(world[j-1],world[j])>.095||dist(worldTo[j-1],worldTo[j])>.095)continue;
+     if(dist(world[j-1],worldTo[j-1])>.034||dist(world[j],worldTo[j])>.034)continue;
+     const a=p[j-1],b=p[j],c=q[j],d=q[j-1];
+     if(![a,b,c,d].every(x=>x.every(Number.isFinite)))continue;
+     const cross=(b[0]-a[0])*(d[1]+c[1]-a[1]-b[1])-(b[1]-a[1])*(d[0]+c[0]-a[0]-b[0]);
+     if(Math.abs(cross)<1e-8)continue;
+     ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.lineTo(...d);ctx.closePath()
+    }
    }
    ctx.clip('nonzero');ctx.drawImage(newGround,0,0,W,H);ctx.restore()
   }
@@ -9480,7 +9488,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   window.atlasUnitPosition=g=>visualUnit(a,g,t);window.atlasVisibleFrameGroups=a.visibleGroups;try{window.atlasPaintCompanies?.()}finally{window.atlasVisibleFrameGroups=null;window.atlasUnitPosition=null;ctx.restore();ctx=main}
  }
  function prepare(){finish(false);if(window.atlasNavigating||fingers.size||tool!=='select'||!W||!H)return null;const viewKey=[C.width,C.height,W,H,view.lon,view.lat,view.z].join('/');if(mapBaseKey.startsWith(viewKey+'/')&&mapBaseState===S&&mapBaseGeo===G.countries&&mapBaseClaims===S.claims&&(!layers.occupation||!S.occ.length||mapOccRef===S.occ&&mapOccCount===S.occ.length&&mapOccKey.startsWith(viewKey+'/')))copyGround(oldGround);else capture(oldGround,false);return {preparedAt:performance.now(),camera:camera(),world:S,oldTime:S.time,wars:S.wars||[],unitStates:new Map((S.companyGroups||[]).map(g=>[g.id,{...g,p:g.p.slice()}])),units:new Map((S.companyGroups||[]).map(g=>[g.id,g.p.slice()]))}}
- function begin(old,m,duration){idleClockToken++;if(!old||old.camera!==camera()||fingers.size||tool!=='select'){draw();playIdleClock(duration);return}const motion=m.motion||[],moved=new Set(motion.map(x=>x.war+'/'+x.id));const moves=motion.map(x=>{const from=x.from.map(project),to=x.to.map(project);return{from,to,closed:x.closed,mid:from.map(v=>v.slice())}}).filter(x=>visible(x.from)||visible(x.to));const lines=ws=>ws.filter(w=>w.active).flatMap(w=>(w.lines||[]).map(l=>({id:w.id+'/'+l.id,p:(l.boundary||l.p).map(project),closed:l.closed}))).filter(l=>visible(l.p));const final=lines(S.wars||[]),byFinal=new Map(final.map(l=>[l.id,l])),still=lines(old.wars).filter(l=>!moved.has(l.id)),unchanged=new Set(still.filter(l=>{const n=byFinal.get(l.id);return n&&n.closed===l.closed&&n.p.length===l.p.length&&l.p.every((p,i)=>dist(p,n.p[i])<.01)}).map(l=>l.id));const unitChange=(S.companyGroups||[]).some(g=>!old.units.has(g.id)||dist(old.units.get(g.id),g.p)>1e-8||arrived(old.unitStates.get(g.id))!==arrived(g));if(!m.occDelta&&!moves.length&&!unitChange){draw();playIdleClock(duration);return}
+ function begin(old,m,duration){idleClockToken++;if(!old||old.camera!==camera()||fingers.size||tool!=='select'){draw();playIdleClock(duration);return}const motion=m.motion||[],moved=new Set(motion.map(x=>x.war+'/'+x.id));const moves=motion.map(x=>{const from=x.from.map(project),to=x.to.map(project);return{from,to,worldFrom:x.from,worldTo:x.to,closed:x.closed,mid:from.map(v=>v.slice())}}).filter(x=>x.from.length===x.to.length&&x.worldFrom.every((p,i)=>dist(p,x.worldTo[i])<=.034)&& (visible(x.from)||visible(x.to)));const lines=ws=>ws.filter(w=>w.active).flatMap(w=>(w.lines||[]).map(l=>({id:w.id+'/'+l.id,p:(l.boundary||l.p).map(project),closed:l.closed}))).filter(l=>visible(l.p));const final=lines(S.wars||[]),byFinal=new Map(final.map(l=>[l.id,l])),still=lines(old.wars).filter(l=>!moved.has(l.id)),unchanged=new Set(still.filter(l=>{const n=byFinal.get(l.id);return n&&n.closed===l.closed&&n.p.length===l.p.length&&l.p.every((p,i)=>dist(p,n.p[i])<.01)}).map(l=>l.id));const unitChange=(S.companyGroups||[]).some(g=>!old.units.has(g.id)||dist(old.units.get(g.id),g.p)>1e-8||arrived(old.unitStates.get(g.id))!==arrived(g));if(!m.occDelta&&!moves.length&&!unitChange){draw();playIdleClock(duration);return}
   capture(newGround,true);const arrivals=buildArrivalTimeline(old.unitStates,S.companyGroups||[]);const visibleGroups=(S.companyGroups||[]).filter(g=>atlasFrameCandidate(g,old.unitStates.get(g.id),project,W,H));const a={...old,moves,still,final,unchanged,arrivals,visibleGroups,start:performance.now(),duration:Math.max(16,duration)};current=a;const id=++serial;drawFrame(a,0);function loop(now){if(serial!==id||current!==a)return;const t=clamp((now-a.start)/a.duration,0,1);if(t>=1){drawFrame(a,1);finish(false);if(!speed)draw();return}if(!a.lastFrame||now-a.lastFrame>=((atlasLowMemory()||speed>=4)?16:8)){const started=performance.now(),gap=a.lastFrame?now-a.lastFrame:null;a.lastFrame=now;drawFrame(a,t);const elapsed=performance.now()-started;window.atlasFrameStats={cost:window.atlasFrameStats?window.atlasFrameStats.cost*.85+elapsed*.15:elapsed,gap:gap?(window.atlasFrameStats?.gap?window.atlasFrameStats.gap*.85+gap*.15:gap):window.atlasFrameStats?.gap,at:now}}if(current===a)requestAnimationFrame(loop)}requestAnimationFrame(loop)
  }
  window.atlasAnimation={prepare,begin,finish,complete:()=>{if(current){drawFrame(current,1);finish(false)}},active:()=>!!current};
