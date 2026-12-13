@@ -8624,11 +8624,36 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
   return moved.filter(Boolean).length
  }
+ // Reject a vector-clip result that covers more ground than its actual local strips.
+ function atlasVectorArea(polys){
+  return (polys||[]).reduce((sum,p)=>sum+Math.max(0,Math.abs(areaRing(p[0]||[]))-(p.slice(1)||[]).reduce((h,r)=>h+Math.abs(areaRing(r)),0)),0)
+ }
+ function atlasMotionFollowsFront(m,lines){
+  if(!m.to?.length)return false;
+  const samples=[0,.2,.4,.6,.8,1],last=m.to.length-1;
+  const boxes=lines.map(l=>({l,b:bounds(l.p)}));
+  let good=0;
+  for(const t of samples){
+   const p=m.to[Math.min(last,Math.round(t*last))];let best=Infinity;
+   for(const {l,b} of boxes){
+    if(p[0]<b[0]-.07||p[0]>b[2]+.07||p[1]<b[1]-.07||p[1]>b[3]+.07)continue;
+    for(let i=1;i<l.p.length;i++){const d=projection(p,l.p[i-1],l.p[i]).d;if(d<best)best=d;if(best<.018)break}
+    if(best<.018)break
+   }
+   if(best<.055)good++;
+  }
+  return good>=5
+ }
+
  function commitBatch(w,batch,working){
   const patches=[];try{
    for(const side of countriesOf(w)){const qs=batch.groups[side];if(!qs.length)continue;const enemy=side===w.a?w.b:w.a;
     // One boolean operation per side against a shared start-of-turn area.
-    const swept=clip.union(...qs);if(!swept.length)continue;const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);if(area.length)patches.push({owner:side,polys:area,warVector:true,warId:w.id})}
+    const proposed=atlasVectorArea(qs),swept=clip.union(...qs);if(!swept.length)continue;
+     if(atlasVectorArea(swept)>proposed*1.035+1e-7)throw Error('front strip union exceeded proposed area');
+     const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);
+     if(atlasVectorArea(area)>proposed*1.035+1e-7)throw Error('front territory growth exceeds actual company movement');
+     if(area.length)patches.push({owner:side,polys:area,warVector:true,warId:w.id})}
    if(!patches.length)return 0;
    if(working){const oldA=working[w.a],oldB=working[w.b],pa=patches.find(p=>p.owner===w.a)?.polys||[],pb=patches.find(p=>p.owner===w.b)?.polys||[];
     const a=union(subtract(oldA,pb),pa),b=working.domain?subtract(working.domain,a):union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
@@ -8638,7 +8663,10 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
  const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);const stale=atlasValidateAssignments(w,lines);if(mobilizationDay(w,lines))continue;if(stale&&lines.length)syncAutoCompanies(w,false);gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=timedPhase('도형',()=>commitBatch(w,batch,working));if(w.stats.changes){timedPhase('정리',()=>compactWar(w));timedPhase('경계',()=>reconcile(w,lines,entry?.box||beforeBox,working))}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w)}}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=timedPhase('도형',()=>commitBatch(w,batch,working));if(w.stats.changes){timedPhase('정리',()=>compactWar(w));timedPhase('경계',()=>reconcile(w,lines,entry?.box||beforeBox,working))}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w);
+   const finalLines=w.lines||[];
+   for(let i=turnMotion.length-1;i>=0;i--)if(turnMotion[i].war===w.id&&!atlasMotionFollowsFront(turnMotion[i],finalLines))turnMotion.splice(i,1);
+  }}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
  let gameRoadCache=null;
 
