@@ -8976,34 +8976,53 @@ function automaticArmyPreset(id,exclude=null,defending=false){
   const cumulative=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
   const ot=cumulative(old);
   function ribbon(exact){
-   const groups={[w.a]:[],[w.b]:[]},animFrom=[],animTo=[];
+   const groups={[w.a]:[],[w.b]:[]},animFrom=[],animTo=[],nodes=[];
    const et=exact===old?ot:atlasOutlineStations(exact,old,ot,cumulative(exact));
    const ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
-   let oi=0,ei=0,previous=null,invalidStrip=false;
+   let oi=0,ei=0,rejected=0;
    for(const t of ts){
     while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;
     while(ei+1<et.length-1&&et[ei+1]<t)ei++;
     const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
     const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
     const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
-    if(!p.every(Number.isFinite)||!q.every(Number.isFinite)||dist(p,q)>ATLAS_FRONT_MAX_STEP*1.08){invalidStrip=true;break}
-    if(previous&&dist(previous.p,p)>ATLAS_FRONT_MAX_EDGE){invalidStrip=true;break}
-    if(previous){
-     const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;
-     if(ma||mb){
-      if(ma&&mb&&ma!==mb){
-       const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);
-       if(u)groups[ma===1?w.a:w.b].push(u);else if(da>1e-6)invalidStrip=true;
-       if(v)groups[mb===1?w.a:w.b].push(v);else if(db>1e-6)invalidStrip=true;
-      }else{
-       const u=quad(a,b,c,d);
-       if(u)groups[(ma||mb)===1?w.a:w.b].push(u);else if(dist(a,c)+dist(b,d)>1e-6)invalidStrip=true;
-      }
-     }
-    }
-    animFrom.push(p);animTo.push(q);previous={p,q,side};
+    if(!p.every(Number.isFinite))return null;
+    if(!q.every(Number.isFinite)||dist(p,q)>ATLAS_FRONT_MAX_STEP*1.08){nodes.push({p,q:p.slice(),side:0});rejected++;continue}
+    nodes.push({p,q,side})
    }
-   return invalidStrip?null:{groups,animFrom,animTo}
+   // Subdivide long or sharply turning edges. A failed microstrip never cancels
+   // the rest of a connected front. Degenerate triangles are simply zero area.
+   function addStrip(a,b,c,d,sign,depth=0){
+    if(!sign||dist(a,c)+dist(b,d)<1e-8)return true;
+    if(Math.max(dist(a,b),dist(c,d))>.045&&depth<10){
+     const x=lerp(a,b,.5),y=lerp(c,d,.5);
+     const first=addStrip(a,x,c,y,sign,depth+1),second=addStrip(x,b,y,d,sign,depth+1);
+     return first&&second
+    }
+    const u=quad(a,b,c,d);if(u){groups[sign===1?w.a:w.b].push(u);return true}
+    // A crossing sweep is ambiguous; it must not paint an artificial polygon.
+    const tiny=Math.abs((b[0]-a[0])*(d[1]+c[1]-a[1]-b[1])-(b[1]-a[1])*(d[0]+c[0]-a[0]-b[0]))<1e-10;
+    if(tiny)return true;
+    rejected++;return false
+   }
+   const visible=nodes.map(n=>n.p.slice());
+   for(let i=1;i<nodes.length;i++){
+    const {p:a,q:c,side:ma}=nodes[i-1],{p:b,q:d,side:mb}=nodes[i];
+    if(!ma&&!mb)continue;
+    let ok;
+    if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1));const u=addStrip(a,x,c,x,ma),v=addStrip(x,b,x,d,mb);ok=u&&v}
+    else ok=addStrip(a,b,c,d,ma||mb);
+    if(ok){visible[i-1]=c.slice();visible[i]=d.slice()}
+   }
+   // Resample the visible contour too, so every render mask stays local.
+   for(let i=0;i<nodes.length;i++){
+    if(!i){animFrom.push(nodes[i].p);animTo.push(visible[i]);continue}
+    const a=nodes[i-1].p,b=nodes[i].p,c=visible[i-1],d=visible[i],n=Math.max(1,Math.ceil(Math.max(dist(a,b),dist(c,d))/.045));
+    for(let j=1;j<=n;j++){animFrom.push(lerp(a,b,j/n));animTo.push(lerp(c,d,j/n))}
+   }
+   if(!groups[w.a].length&&!groups[w.b].length)return null;
+   if(rejected)w.rejectedGeometry=(w.rejectedGeometry||0)+rejected;
+   return {groups,animFrom,animTo}
   }
   const outline=l.boundary?.length>=2?l.boundary:old;
   let sweep=ribbon(outline);
