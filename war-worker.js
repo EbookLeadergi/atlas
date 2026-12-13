@@ -8012,37 +8012,61 @@ const clip=vectorClip;
   if(!lines.length||w.mobilization?.phase==='assembly')return;
   const stats={};
   for(const side of [w.a,w.b]){
-   if(!w.auto?.[side]||country(side)?.mode==='정지')continue;
-   const available=lines.filter(l=>!l.closed||gamePocketSide(w,l)!==side);if(!available.length)continue;
-   const lookup=makeCompanyFrontIndex(available),slots=new Map(),rows=[];
-   for(const l of available){
-    const count=Math.min(24,Math.max(1,Math.ceil((l.p.length-1)/8))),row=[];
-    for(let i=0;i<count;i++){const fraction=(i+.5)/count;const slot={line:l.id,index:i,anchor:sample(l.p,fraction).slice(),count:0,pending:0};row.push(slot);rows.push(slot)}
-    slots.set(l.id,row)
-   }
-   function slotAt(p){const n=lookup(p);if(!n)return null;const row=slots.get(n.l.id);return {slot:row[Math.min(row.length-1,Math.floor(n.fraction*row.length))],distance:n.d}}
-   const candidates=[];
-   for(const g of groups){
-    if(g.owner!==side||g.autoWar!==w.id||g.eliminated||g.surrendered||g.transferPending||g.unplaced||g.isolated||g.autoFollow===false||g.order||!(g.active>0))continue;
-    const here=slotAt(g.p),role=g.role||branchRole[g.type];
-    if(g.atlasCoverageJob){
-     const dest=slotAt(g.atlasCoverageJob.anchor);
-     if(dest&&dest.distance<.20){dest.slot.pending++;if(here&&here.distance<.20&&here.slot!==dest.slot)here.slot.count++;continue}
-     delete g.atlasCoverageJob;
+    if(!w.auto?.[side]||country(side)?.mode==='정지')continue;
+    const available=lines.filter(l=>!l.closed||gamePocketSide(w,l)!==side);
+    if(!available.length)continue;
+    const lookup=makeCompanyFrontIndex(available),slots=new Map(),rows=[];
+    for(const l of available){
+      const count=Math.min(48,Math.max(1,Math.ceil(lineLength(l.p)/.32))),row=[];
+      for(let i=0;i<count;i++){
+        const slot={line:l.id,anchor:sample(l.p,(i+.5)/count).slice(),count:0,pending:0,enemy:0,pocket:!!l.closed};
+        row.push(slot);rows.push(slot);
+      }
+      slots.set(l.id,row);
     }
-    if(here&&here.distance<.20&&!g.unplaced)here.slot.count++;
-    if(role==='reserve'&&g.gameMotionDay!==S.time)candidates.push({g,here:here&&here.distance<.20?here.slot:null})
-   }
-   let cursor=0,assigned=0;for(const slot of rows){
-    if(slot.count||slot.pending)continue;
-    while(cursor<candidates.length){const {g,here}=candidates[cursor++];if(here&&here.count<=1)continue;if(here)here.count--;
-     g.atlasCoverageJob={anchor:slot.anchor.slice(),created:S.time};slot.pending++;assigned++;break}
-   }
-   stats[side]={slots:rows.length,empty:rows.filter(x=>!x.count&&!x.pending).length,pending:rows.reduce((n,x)=>n+x.pending,0),assigned}
+    const slotAt=p=>{
+      const hit=lookup(p);if(!hit)return null;const row=slots.get(hit.l.id);
+      return row?{slot:row[Math.min(row.length-1,Math.floor(hit.fraction*row.length))],distance:hit.d}:null;
+    };
+    const candidates=[];
+    for(const g of groups){
+      if((g.war!==w.id&&g.autoWar!==w.id)||g.eliminated||g.surrendered||g.unplaced||g.transferPending||!(g.active>0))continue;
+      const here=slotAt(g.p);if(!here||here.distance>.24)continue;
+      if(g.owner!==side){here.slot.enemy+=gameReadiness(g)*(branchProfile[g.type]?.power||.3);continue}
+      const slot=here.slot,role=g.role||branchRole[g.type]||'line';slot.count++;
+      if(g.isolated||g.autoFollow===false||g.order||g.autoWar!==w.id){delete g.atlasCoverageJob;continue}
+      if(g.atlasCoverageJob){
+        const target=slotAt(g.atlasCoverageJob.anchor);
+        if(target&&target.distance<.20){target.slot.pending++;continue}
+        delete g.atlasCoverageJob;
+      }
+      if(gameReadiness(g)>=.25)candidates.push({g,slot,role});
+    }
+    const maxMoves=Math.min(64,Math.max(4,Math.ceil(candidates.length*.07))),used=new Set();
+    let assigned=0;
+    const deficit=s=>Math.max(0,1+Math.min(3,Math.ceil(s.enemy*.75))+(s.pocket?1:0)-s.count-s.pending);
+    const targets=rows.slice().sort((a,b)=>deficit(b)-deficit(a)||b.enemy-a.enemy||Number(b.pocket)-Number(a.pocket));
+    for(const target of targets){
+      if(assigned>=maxMoves)break;
+      if(!deficit(target))continue;
+      let best=null,bestScore=Infinity;
+      for(const item of candidates){
+        if(used.has(item.g.id)||item.slot===target)continue;
+        const src=item.slot,minimum=1+Math.min(2,Math.floor(src.enemy*.4));
+        if(src.count-src.pending<=minimum)continue;
+        const penalty=item.role==='reserve'?-0.1:item.role==='fire'?.20:0;
+        const score=dist(item.g.p,target.anchor)+penalty+(src.pocket?.3:0);
+        if(score<bestScore){bestScore=score;best=item}
+      }
+      if(!best)continue;
+      best.g.atlasCoverageJob={anchor:target.anchor.slice(),line:target.line,created:S.time};
+      target.pending++;best.slot.count--;used.add(best.g.id);assigned++;
+    }
+    stats[side]={slots:rows.length,empty:rows.filter(s=>s.count+s.pending===0).length,pending:rows.reduce((n,s)=>n+s.pending,0),assigned,threatened:rows.filter(s=>s.enemy>s.count+s.pending).length};
   }
   w.coverageStats=stats
- }
- // Game command lifecycle validation, without new target selection or combat weights.
+}
+// Game command lifecycle validation, without new target selection or combat weights.
  function atlasValidateAssignments(w,lines,groups=S.companyGroups){
   const ids=new Set(lines.map(l=>l.id));let stale=0;
   for(const g of groups){
