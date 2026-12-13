@@ -8314,6 +8314,7 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
 
  function quad(a,b,c,d){
   const r=[a,b,d,c,a];if(r.some(p=>!p.every(Number.isFinite)))return null;
+   if(Math.max(dist(a,c),dist(b,d))>ATLAS_FRONT_MAX_STEP*1.08||Math.max(dist(a,b),dist(c,d))>ATLAS_FRONT_MAX_EDGE)return null;
   const orient=(p,q,z)=>(q[0]-p[0])*(z[1]-p[1])-(q[1]-p[1])*(z[0]-p[0]);
   const crosses=(p,q,u,v)=>orient(p,q,u)*orient(p,q,v)<0&&orient(u,v,p)*orient(u,v,q)<0;
   if(crosses(a,b,d,c)||crosses(b,d,c,a))return null;
@@ -8541,10 +8542,32 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   }
   out.push(1);return out
  }
+ // Sector displacement is tied to an actual nearby combat company.
+ const ATLAS_FRONT_MAX_STEP=.031,ATLAS_FRONT_MAX_EDGE=.095;
+ function atlasFrontSupport(w,l,index){
+  const bins=new Map(),size=.15;
+  for(const g of index?.get(l.id)||[]){
+   if((g.owner!==w.a&&g.owner!==w.b)||g.transferPending||g.unplaced||g.eliminated||g.surrendered||!(g.active>0)||!branchProfile[g.type]?.front)continue;
+   const role=g.role||branchRole[g.type]||'line';
+   if(role==='guard'||role==='reserve'||role==='fire')continue;
+   const key=Math.floor(g.p[0]/size)+','+Math.floor(g.p[1]/size);
+   let row=bins.get(key);if(!row)bins.set(key,row=[]);row.push(g);
+  }
+  return (p,side)=>{
+   const x=Math.floor(p[0]/size),y=Math.floor(p[1]/size);
+   for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)
+    for(const g of bins.get(i+','+j)||[]){
+     const r=branchProfile[g.type];
+     if(g.owner===side&&dist(p,g.p)<=.125+Math.min(.035,(r.mob||1)*.015))return true;
+    }
+   return false
+  }
+ }
+
  // Game entity movement and map deformation share one transaction.
  // Proposed map displacement is a ceiling, not an independent source of territory.
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
-  const old=l.p;if(old.length<2)return 0;const next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
+  const old=l.p;if(old.length<2)return 0;const supported=atlasFrontSupport(w,l,batch?.groupIndex),next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
   const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
   const lengths=[0];for(let i=1;i<old.length;i++)lengths.push(lengths[i-1]+dist(old[i-1],old[i]));
   const total=lengths[lengths.length-1]||1;
@@ -8562,7 +8585,10 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
    }else{
     if(!d.sign||d.step<1e-6)continue;side=d.sign===1?w.a:w.b;step=d.step;goal=[p[0]-n[0]*step*d.sign,p[1]-n[1]*step*d.sign]
    }
-   if(valid(p,goal,w,side)){next[i]=goal;moved[i]=side===w.a?1:-1}
+   if(!supported(p,side))continue;
+    const delta=dist(p,goal);if(!Number.isFinite(delta)||delta<1e-7)continue;
+    if(delta>ATLAS_FRONT_MAX_STEP)goal=lerp(p,goal,ATLAS_FRONT_MAX_STEP/delta);
+    if(valid(p,goal,w,side)){next[i]=goal;moved[i]=side===w.a?1:-1}
   }
   if(closed){next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}
   // Discard transitions whose swept midpoint would leave the two-party region.
@@ -8576,16 +8602,18 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   const cum=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
   const ot=cum(old),et=exact===old?ot:atlasOutlineStations(exact,old,ot,cum(exact));
   let ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
-  let oi=0,ei=0,previous=null;
+  let oi=0,ei=0,previous=null,invalidStrip=false;
   for(const t of ts){while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;while(ei+1<et.length-1&&et[ei+1]<t)ei++;
    const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
    const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
    const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
-   if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);if(v)groups[mb===1?w.a:w.b].push(v)}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u)}}}
+    if(!p.every(Number.isFinite)||!q.every(Number.isFinite)||dist(p,q)>ATLAS_FRONT_MAX_STEP*1.08){invalidStrip=true;break}
+    if(previous&&dist(previous.p,p)>ATLAS_FRONT_MAX_EDGE){invalidStrip=true;break}
+   if(previous){const a=previous.p,c=previous.q,b=p,d=q,ma=previous.side,mb=side;if(ma||mb){if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1)),u=quad(a,x,c,x),v=quad(x,b,x,d);if(u)groups[ma===1?w.a:w.b].push(u);else if(da>1e-6)invalidStrip=true;if(v)groups[mb===1?w.a:w.b].push(v);else if(db>1e-6)invalidStrip=true}else{const u=quad(a,b,c,d);if(u)groups[(ma||mb)===1?w.a:w.b].push(u);else if(dist(a,c)+dist(b,d)>1e-6)invalidStrip=true}}}
    animFrom.push(p);animTo.push(q);previous={p,q,side};
   }
   const movement=moved.filter(Boolean).length;
-  if(!movement)return 0;
+  if(!movement||invalidStrip){if(invalidStrip)w.rejectedGeometry=(w.rejectedGeometry||0)+1;return 0}
   if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement,animFrom,animTo});return movement}
   const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,localBox=[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001],def=working?localPolys(working[enemy],localBox,rect(localBox)):region(enemy,localBox);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
   catch(e){w.geometryError=String(e.message||e);return 0}
