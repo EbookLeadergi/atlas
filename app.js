@@ -9025,7 +9025,7 @@ function automaticArmyPreset(id,exclude=null,defending=false){
   const patches=[];try{
    for(const side of countriesOf(w)){const qs=batch.groups[side];if(!qs.length)continue;const enemy=side===w.a?w.b:w.a;
     // One boolean operation per side against a shared start-of-turn area.
-    const proposed=atlasVectorArea(qs),swept=clip.union(...qs);if(!swept.length)continue;
+    const proposed=atlasVectorArea(qs.flat()),swept=clip.union(...qs);if(!swept.length)continue;
      if(atlasVectorArea(swept)>proposed*1.035+1e-7)throw Error('front strip union exceeded proposed area');
      const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);
      if(atlasVectorArea(area)>proposed*1.035+1e-7)throw Error('front territory growth exceeds actual company movement');
