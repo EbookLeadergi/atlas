@@ -8350,7 +8350,16 @@ return (function wrapper(L){
    const localIndex=componentIndexes.get(side);
    for(let i=count;i<row.length;i++){if(row[i].eliminated)removed.add(row[i].id);else releaseGameCompany(row[i])}
    for(let i=0;i<count;i++){
-    let g=row[i];if(!g){const available=pools.get(side+'/'+k);while(available?.length){const candidate=available.pop();if(!candidate.autoWar){g=takeGameCompany(candidate,w);break}}if(!g&&w.rosterLimited){g=takeStoredCompany(side,k,w);if(g)created.push(g);else continue}}if(g&&(g.autoFollow===false||g.order||g.eliminated||g.active===0&&g.isolated))continue;
+    let g=row[i];if(!g){const available=pools.get(side+'/'+k);while(available?.length){const candidate=available.pop();if(!candidate.autoWar){g=takeGameCompany(candidate,w);break}}if(!g&&w.rosterLimited){g=takeStoredCompany(side,k,w);if(g)created.push(g);else continue}}if(g?.eliminated&&!g.surrendered&&!g.isolated&&g.autoFollow!==false&&atlasReserveBank(w,side).available>=personnelSize[k]&&w.personnel?.[side]?.[k]?.active>0){
+      // Reconstitute the game counter at a friendly rear roster point, never teleport it to the contact line.
+      const homes=S.standingPlaces?.[side]||[],home=homes.length?homes[i%homes.length]:null;
+      if(home&&rawControl(home)===side){
+        g.eliminated=false;g.unplaced=true;g.active=0;g.p=home.slice();g.transferPending=true;
+        g.transferProgress=0;delete g.queueVersion;g.status='후방 증원 대기';
+        delete g.atlasCoverageJob;delete g.combatLossCarry;
+      }
+     }
+     if(g&&(g.autoFollow===false||g.order||g.eliminated||g.active===0&&g.isolated))continue;
     const u=(i+.5)/Math.max(1,count),phase=sign===1?0:Math.PI,spread=u+.075*(Math.sin(u*Math.PI*4+phase)-Math.sin(phase))/(Math.PI*2),d=clamp(spread,0,1)*total;
     let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<d)lo=m+1;else hi=m}
     let l=availableLines[lo],t=clamp((d-(lo?cum[lo-1]:0))/lengths[lo],0,1);
