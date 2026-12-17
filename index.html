@@ -115,7 +115,7 @@ button,input,select{border-color:#44555f;border-radius:5px;background:#26343e}.p
 <script>window.GEO=JSON.parse(window.geoParts.join(""));delete window.geoParts;</script>
 
 <script src="assets/public-road-overlay-v1.js?v=7"></script>
-<script src="app.js?v=6.23.0"></script><script src="expansion.js?v=6.23.0"></script><script>
+<script src="app.js?v=6.23.0"></script><script src="expansion.js?v=6.23.0-r2"></script><script>
 ;(()=>{
  const mq=matchMedia('(max-width: 670px), (max-width: 950px) and (pointer: coarse)');
  const by=id=>document.getElementById(id),left=by('left'),right=by('right'),dock=by('mobile-dock'),edit=by('mobile-edit');
@@ -291,7 +291,7 @@ button,input,select{border-color:#44555f;border-radius:5px;background:#26343e}.p
  const panel=document.createElement('div');panel.className='section';panel.innerHTML='<h3>지도 그래픽</h3><select id="atlas-style-select" aria-label="지도 테마"><option value="mapping">Mapping · 컬러 지도</option><option value="paper">Atlas · 종이 지도</option><option value="night">Night · 야간 지도</option></select><label class="check"><input type="checkbox" id="atlas-grid"> 위도·경도 격자</label><label class="check"><input type="checkbox" id="atlas-clean-roads"> 상세 도로 표시</label>';
  $('layers').parentElement.before(panel);
  const focus=document.createElement('button');focus.id='atlas-map-focus';focus.className='mini';focus.title='지도 집중 모드';focus.setAttribute('aria-label','지도 집중 모드');focus.textContent='⛶';$('home').before(focus);
- const title=document.createElement('div');title.id='atlas-cinematic-date';$('maparea').append(title);
+ const title=document.createElement('div');title.id='atlas-cinematic-date';title.textContent=$('date').textContent;$('maparea').append(title);
  try{const style=localStorage.getItem('atlas-map-look');if(atlasMapLooks[style])window.atlasMapLook=style;window.atlasMapGrid=localStorage.getItem('atlas-map-grid')==='1'}catch(e){}
  window.atlasMapLook??='mapping';$('atlas-style-select').value=window.atlasMapLook;$('atlas-grid').checked=!!window.atlasMapGrid;$('atlas-clean-roads').checked=layers.road;
  function legend(){const id=country(actor)?actor:S.countries[0]?.id;const entries=[['base','본토'],['occ','점령지'],['temp','공세 점령지']];$('legend').innerHTML=entries.map(([kind,label])=>'<span class="legend-entry"><i style="background:'+atlasTerritoryColor(id,kind)+'"></i>'+label+'</span>').join('')+'<span class="legend-entry"><i class="legend-front"></i>전선</span>'}
