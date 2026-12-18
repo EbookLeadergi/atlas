@@ -1,4 +1,24 @@
 'use strict';
+// A bounded, directional brush stroke. Its rounded front tip never goes beyond the destination.
+function atlasBrushRing(a,b,r,depth,t=1){
+ const d=dist(a,b);if(d<1e-9||t<=0)return [];
+ const x=(b[0]-a[0])/d,y=(b[1]-a[1])/d,q=lerp(a,b,t),ax=Math.min(depth,r),ring=[];
+ for(let i=0;i<=8;i++){const v=-Math.PI/2+i*Math.PI/8;ring.push([q[0]+x*ax*(Math.cos(v)-1)-y*r*Math.sin(v),q[1]+y*ax*(Math.cos(v)-1)+x*r*Math.sin(v)])}
+ for(let i=0;i<=8;i++){const v=Math.PI/2+i*Math.PI/8;ring.push([a[0]+x*ax*(Math.cos(v)-1)-y*r*Math.sin(v),a[1]+y*ax*(Math.cos(v)-1)+x*r*Math.sin(v)])}
+ ring.push(ring[0].slice());return ring
+}
+// Clip legacy strokes to the opposing effective territory, excluding water and third parties.
+function atlasLegacyBrushArea(side,ring){
+ const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]),b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],mask=[[ring]];
+ const near=ps=>ps.filter(p=>{const r=p[0];if(!r?.length)return false;let loX=Infinity,loY=Infinity,hiX=-Infinity,hiY=-Infinity;for(const q of r){loX=Math.min(loX,q[0]);loY=Math.min(loY,q[1]);hiX=Math.max(hiX,q[0]);hiY=Math.max(hiY,q[1])}return loX<=b[2]&&hiX>=b[0]&&loY<=b[3]&&hiY>=b[1]});
+ const add=(a,p)=>a.length&&p.length?vectorClip.union(a,p):a.length?a:p,sub=(a,p)=>a.length&&p.length?vectorClip.difference(a,p):a;
+ let base=[],land=[];
+ for(const g of G.countries){const n=near(g.polys);if(!n.length)continue;const p=vectorClip.intersection(mask,n);land=add(land,p);if(S.base[g.id]===side)base=add(base,p)}
+ for(const c of S.claims){const n=near(c.polys);if(!n.length)continue;const p=vectorClip.intersection(land,n);base=c.owner===side?add(base,p):sub(base,p)}
+ let live=base;
+ for(const c of S.occ){const n=near(c.polys);if(!n.length)continue;const p=vectorClip.intersection(land,n);live=c.owner===side?add(live,p):!c.owner?add(sub(live,p),vectorClip.intersection(base,p)):sub(live,p)}
+ return live
+}
 const $=id=>document.getElementById(id), C=$('map'), G=window.GEO, img=new Image();let ctx=C.getContext('2d');const occCanvas=document.createElement('canvas');img.onload=()=>draw();const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=x=>Math.round(x).toLocaleString('ko-KR'),uid=()=>Math.random().toString(36).slice(2,10),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),copy=x=>JSON.parse(JSON.stringify(x)),dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),palette=['#7699ad','#c5a173','#8c9f6d','#bb7d81','#9b86bb','#b7b476','#719e99','#c38f70','#7590bf','#b7a0ad','#869cbd','#c6b574','#8cae85','#ae8b6d','#9c9fca','#7fa6b1','#c698a0','#9ea47e','#c4a38d','#7a9888','#a79cbc','#b98c7a','#82a9a2','#b5a76b'];
 let S, speed=0, actor='', tool='select', tab='nation', chosen=null, points=[], hover=null, view={lon:16,lat:49,z:19}, W=1,H=1, history=[],importMode='save', imported=[], pres='';const layers={relief:false,road:true,river:true,politics:true,occupation:true,units:true,city:true,front:true,preset:true,labels:true};const layerNames={relief:'실제 음영 지형',road:'상세 도로 지도',river:'하천',politics:'법적 국경',occupation:'실효 지배 / 점령',units:'군사 부대',city:'도시',front:'전선 / 명령',preset:'보조 영토 분할',labels:'지도 이름 / 라벨'};
 const riverBoxes=G.rivers.map(r=>r.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]));
@@ -41,28 +61,32 @@ let atlasLandGeo=null,atlasLandPath=null,atlasLandView='';const atlasSinglePoly=
 function clipLand(){if(typeof Path2D==='function'){atlasWorldTransform();ctx.clip(landPath(),'evenodd');atlasScreenTransform()}else{ctx.beginPath();for(const g of G.countries)for(const poly of g.polys)for(const ring of poly)pathRing(ring);ctx.clip('evenodd')}}
 // Color styles operate on the render cache only; control and political geometry remain unchanged.
 const atlasMapLooks={
- cinema:{cinema:true,sea:'#263f4c',land:'#9a9b89',paper:'#f4ecd9',border:'#242f35',label:'#f9f3df',outline:'#15242e',front:'#fff1cf',pocket:'#ffb782',halo:'#3e2929',grid:'#abc4c315',base:.015,occ:.33,temp:.58},
+ cinema:{cinema:true,sea:'#07090c',land:'#45464a',paper:'#cdd0cc',border:'#101217',label:'#e4e4de',outline:'#15171b',front:'#c9cdcb',pocket:'#ad8d8c',halo:'#0b0d11',grid:'#a6a9ae14',base:0,occ:.24,temp:.43},
  mapping:{sea:'#a5bccb',land:'#e2dfd2',paper:'#f2eee1',border:'#39494c',label:'#f9f7ef',outline:'#26383b',front:'#fff2d6',pocket:'#ffd19a',halo:'#473b36',grid:'#34566a22',base:.06,occ:.34,temp:.62},
  paper:{sea:'#c3d1d0',land:'#e9e1ca',paper:'#fbf1d3',border:'#62574b',label:'#312e27',outline:'#f6efd9',front:'#fff7dc',pocket:'#ffc380',halo:'#6d4535',grid:'#6f7b7725',base:.15,occ:.41,temp:.68},
  night:{sea:'#1f303d',land:'#67716d',paper:'#c7d5d4',border:'#202e35',label:'#f3f4ed',outline:'#14242d',front:'#fff3db',pocket:'#ffd38f',halo:'#151d26',grid:'#d0e9ef15',base:.02,occ:.32,temp:.60}
 };
 const atlasLook=()=>atlasMapLooks[window.atlasMapLook]||atlasMapLooks.cinema;
 function atlasMixColor(a,b,t){const parse=v=>{v=String(v||'').replace('#','');if(v.length===3)v=v.split('').map(c=>c+c).join('');return /^[0-9a-f]{6}$/i.test(v)?[0,2,4].map(i=>parseInt(v.slice(i,i+2),16)):[135,150,146]};const x=parse(a),y=parse(b);return '#'+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,'0')).join('')}
-function atlasTerritoryColor(id,kind='base'){const look=atlasLook();return atlasMixColor(look.cinema?atlasColorGrade(color(id)):color(id),look.paper,look[kind]??look.base)}
+function atlasTerritoryColor(id,kind='base'){const look=atlasLook();return atlasMixColor(look.cinema?atlasColorGrade(color(id),id):color(id),look.paper,look[kind]??look.base)}
 function atlasGraticule(){if(!window.atlasMapGrid)return;const step=view.z<5?30:view.z<18?10:view.z<60?5:1;ctx.save();ctx.strokeStyle=atlasLook().grid;ctx.lineWidth=.65;ctx.beginPath();for(let lon=Math.ceil((view.lon-W/2/view.z)/step)*step;lon<=view.lon+W/2/view.z;lon+=step){const x=project([lon,0])[0];ctx.moveTo(x,0);ctx.lineTo(x,H)}for(let lat=Math.ceil((view.lat-H/2/view.z)/step)*step;lat<=view.lat+H/2/view.z;lat+=step){const y=project([0,lat])[1];ctx.moveTo(0,y);ctx.lineTo(W,y)}ctx.stroke();ctx.restore()}
 // Cinematic presentation is independent of simulation ownership and path geometry.
 function atlasCinematic(){return !!atlasLook().cinema}
 const atlasGradeCache=new Map();
-function atlasColorGrade(hex){
- const key=String(hex);if(atlasGradeCache.has(key))return atlasGradeCache.get(key);
- let v=key.replace('#','');if(v.length===3)v=v.split('').map(c=>c+c).join('');
+function atlasColorGrade(hex,id){
+ const key=String(hex)+"/"+id;if(atlasGradeCache.has(key))return atlasGradeCache.get(key);
+ let v=String(hex).replace('#','');if(v.length===3)v=v.split('').map(c=>c+c).join('');
  if(!/^[0-9a-f]{6}$/i.test(v))return '#80918d';
  const rgb=[0,2,4].map(i=>parseInt(v.slice(i,i+2),16)/255),hi=Math.max(...rgb),lo=Math.min(...rgb),d=hi-lo,l=(hi+lo)/2;
  let h=0,s=d?d/(1-Math.abs(2*l-1)):0;
  if(d){if(hi===rgb[0])h=(rgb[1]-rgb[2])/d;else if(hi===rgb[1])h=(rgb[2]-rgb[0])/d+2;else h=(rgb[0]-rgb[1])/d+4;h=(h+6)%6}
  // Keep chosen hues recognizable, enrich washed-out colors, and retain deliberate gray/white nations.
- const light=d<.035?clamp(l,.20,.84):clamp(l*.75+.07,.32,.63);
- s=d<.035?s:clamp(s*1.30+.07,.20,.75);
+ const raw=country(id)?.name||'',fixed={'독일':'#26333d','프랑스':'#31404c','영국':'#65555b','폴란드':'#5e555f','러시아':'#42383c','우크라이나':'#39475a','이탈리아':'#4d4d44','스페인':'#8b8276','Sweden':'#293d50','Norway':'#7d8792','Finland':'#92929a','Turkey':'#454a40','Belarus':'#555958','벨라루스':'#555958','오스트리아':'#92908e','Hungary':'#746763','헝가리':'#746763','루마니아':'#68665c','Lithuania':'#424c56','리투아니아':'#424c56'};
+ if(palette.includes(hex)&&fixed[raw]){atlasGradeCache.set(key,fixed[raw]);return fixed[raw]}
+ let hash=0;for(const c of String(id))hash=(Math.imul(hash,31)+c.charCodeAt(0))|0;
+ const jitter=palette.includes(hex)?((hash>>>0)%97)/97-.5:0;
+ const light=d<.035?clamp(l*.91,.095,.84):clamp(l*.61-.04+jitter*.24,.17,.62);
+ s=d<.035?s:clamp(s*.48,.08,.36);
  const chroma=(1-Math.abs(2*light-1))*s,x=chroma*(1-Math.abs(h%2-1)),m=light-chroma/2;
  const q=h<1?[chroma,x,0]:h<2?[x,chroma,0]:h<3?[0,chroma,x]:h<4?[0,x,chroma]:h<5?[x,0,chroma]:[chroma,0,x];
  const result='#'+q.map(c=>Math.round(clamp(c+m,0,1)*255).toString(16).padStart(2,'0')).join('');
@@ -77,21 +101,21 @@ function atlasSeaAndCoast(){
  if(!atlasCinematic()){ctx.fillStyle=atlasLook().sea;ctx.fillRect(0,0,W,H);atlasGraticule();return}
  // Gradients and coastline strokes are painted only when the existing basemap cache changes.
  if(typeof ctx.createLinearGradient!=='function'){ctx.fillStyle=atlasLook().sea;ctx.fillRect(0,0,W,H);return}
- const g=ctx.createLinearGradient(0,0,W*.65,H);g.addColorStop(0,'#304b59');g.addColorStop(.47,'#233e4f');g.addColorStop(1,'#152c3a');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ const g=ctx.createLinearGradient(0,0,W*.65,H);g.addColorStop(0,'#0e1116');g.addColorStop(.47,'#07090d');g.addColorStop(1,'#050608');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
  atlasGraticule();
  if(typeof Path2D==='function'){
   ctx.save();atlasWorldTransform();
   // Draw each polygon separately: no connecting segments between islands or disconnected countries.
   const visible=[];for(const g of G.countries)if(atlasVisible(g.polys))for(const poly of g.polys){let arr=atlasSinglePoly.get(poly);if(!arr){arr=[poly];atlasSinglePoly.set(poly,arr)}if(atlasVisible(arr))visible.push(atlasWorldPath(arr))}
-  if(window.atlasQuality!=='fast'){ctx.strokeStyle='#5f909655';ctx.lineWidth=(atlasLowMemory()?4:7)/view.z;for(const path of visible)ctx.stroke(path)}
-  ctx.strokeStyle='#20313ccc';ctx.lineWidth=3.6/view.z;for(const path of visible)ctx.stroke(path);
+  if(window.atlasQuality!=='fast'){ctx.strokeStyle='#66717c22';ctx.lineWidth=(atlasLowMemory()?2:3.2)/view.z;for(const path of visible)ctx.stroke(path)}
+  ctx.strokeStyle='#090b10';ctx.lineWidth=1.8/view.z;for(const path of visible)ctx.stroke(path);
   ctx.fillStyle=atlasLook().land;for(const path of visible)ctx.fill(path,'evenodd');ctx.restore()
  }
 }
 function atlasCameraFinish(){
  if(!atlasCinematic()||window.atlasQuality==='fast')return;
  ctx.save();atlasScreenTransform();
- if(window.atlasTexture!==false&&typeof ctx.createPattern==='function'){const p=atlasGrainPattern();if(p){ctx.fillStyle=p;ctx.globalAlpha=.42;ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}}
+ if(window.atlasTexture!==false&&typeof ctx.createPattern==='function'){const p=atlasGrainPattern();if(p){ctx.fillStyle=p;ctx.globalAlpha=.22;ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}}
  if(typeof ctx.createRadialGradient==='function'){const r=Math.hypot(W,H)*.54,g=ctx.createRadialGradient(W*.48,H*.47,r*.28,W*.48,H*.47,r);g.addColorStop(0,'#0a182900');g.addColorStop(.72,'#0a182908');g.addColorStop(1,'#0a18293c');ctx.fillStyle=g;ctx.fillRect(0,0,W,H)}
  ctx.restore()
 }
@@ -99,24 +123,27 @@ function atlasCameraFinish(){
 // No invented terrain or simulation changes are introduced by the texture.
 function atlasOverlayRelief(){
  if(!atlasCinematic()||!layers.relief||!(reliefBitmap||(img.complete&&img.naturalWidth)))return;
- ctx.save();clipLand();ctx.globalCompositeOperation='soft-light';ctx.globalAlpha=.28;paintRelief();ctx.restore()
+ ctx.save();clipLand();ctx.globalCompositeOperation='soft-light';ctx.globalAlpha=.68;paintRelief();ctx.restore()
 }
 const atlasNationLayout={key:'',occ:null,world:null,geo:null,rows:[]};
 function atlasNationLabelText(id,geo){const raw=name(id);if(window.atlasLabelLanguage==='english'){const source=geo&&(raw===geo.name||raw===ko[geo.name])?geo:G.countries.find(g=>S.base[g.id]===id&&(raw===g.name||raw===ko[g.name]));if(source)return source.name.toLocaleUpperCase('en-US')}return /[A-Za-z]/.test(raw)?raw.toUpperCase():raw}
-function atlasNationFont(size){return '700 '+size+'px system-ui'}
-function atlasNationLabelMeasure(s,size){ctx.font=atlasNationFont(size);const tracking=Math.max(.4,size*.055);return {width:Array.from(s).reduce((n,c)=>n+ctx.measureText(c).width,0)+Math.max(0,Array.from(s).length-1)*tracking,tracking}}
-function atlasTrackedText(s,x,y,size,tracking){
- ctx.font=atlasNationFont(size);ctx.textAlign='left';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineCap='round';ctx.lineWidth=Math.max(2.1,size*.12);ctx.strokeStyle='#14242ddd';ctx.fillStyle='#f8f4e5';
- const glyphs=Array.from(s),widths=glyphs.map(c=>ctx.measureText(c).width),width=widths.reduce((n,v)=>n+v,0)+tracking*Math.max(0,glyphs.length-1);let a=x-width/2;
- // Tracking is drawn in the same coordinate system as the map, so Hangul and Latin both remain crisp.
- for(let i=0;i<glyphs.length;i++){ctx.strokeText(glyphs[i],a,y+Math.max(.4,size*.025));a+=widths[i]+tracking}
- a=x-width/2;for(let i=0;i<glyphs.length;i++){ctx.fillText(glyphs[i],a,y);a+=widths[i]+tracking}
+function atlasNationFont(size){return '600 '+size+'px Georgia, Times New Roman, serif'}
+function atlasNationLabelMeasure(s,size){ctx.font=atlasNationFont(size);const tracking=Math.max(.6,size*.13);return {width:Array.from(s).reduce((n,c)=>n+ctx.measureText(c).width,0)+Math.max(0,Array.from(s).length-1)*tracking,tracking}}
+function atlasTrackedText(s,x,y,size,tracking,angle=0,bend=0){
+ ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.font=atlasNationFont(size);
+ ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineCap='round';
+ ctx.lineWidth=Math.max(.8,size*.065);ctx.strokeStyle='#090b10bb';ctx.fillStyle='#e4e4de';
+ const glyphs=Array.from(s),widths=glyphs.map(c=>ctx.measureText(c).width),width=widths.reduce((n,v)=>n+v,0)+tracking*Math.max(0,glyphs.length-1);
+ let a=-width/2;
+ for(let i=0;i<glyphs.length;i++){const u=a+widths[i]/2,t=u/Math.max(1,width/2),py=bend*(1-t*t);
+  ctx.save();ctx.translate(u,py);ctx.rotate(Math.atan(-4*bend*t/Math.max(1,width)));ctx.strokeText(glyphs[i],0,0);ctx.fillText(glyphs[i],0,0);ctx.restore();a+=widths[i]+tracking}
+ ctx.restore()
 }
 function atlasPaintNationLabels(){
  if(!layers.labels||!layers.politics||view.z<2.3||view.z>105)return;
- const key=[mapBaseKey,S.occ.length,layers.occupation,window.atlasLabelLanguage,window.atlasQuality].join('/');
+ const key=[mapBaseKey,Math.floor((S.time||0)/604800000),layers.occupation,window.atlasLabelLanguage,window.atlasQuality].join('/');
  const cache=atlasNationLayout;
- if(cache.key!==key||cache.occ!==S.occ||cache.world!==S||cache.geo!==G.countries){
+ if(cache.key!==key||cache.world!==S||cache.geo!==G.countries){
   const group=new Map(),minX=view.lon-W/2/view.z,maxX=view.lon+W/2/view.z,minY=view.lat-H/2/view.z,maxY=view.lat+H/2/view.z;
   function collect(id,polys,geo){if(!id||!country(id)||!polys?.length||!atlasVisible(polys))return;let list=group.get(id);if(!list)group.set(id,list=[]);for(const poly of polys){if(!poly[0]?.length)continue;let one=atlasSinglePoly.get(poly);if(!one){one=[poly];atlasSinglePoly.set(poly,one)}const b=atlasBounds(one),x0=Math.max(b[0],minX+9/view.z),x1=Math.min(b[2],maxX-9/view.z),y0=Math.max(b[1],minY+9/view.z),y1=Math.min(b[3],maxY-9/view.z),w=(x1-x0)*view.z,h=(y1-y0)*view.z;if(w<11||h<8||w*h<180)continue;const score=w*h;list.push({one,geo,x0,x1,y0,y1,w,h,score});list.sort((a,b)=>b.score-a.score);if(list.length>3)list.pop()}}
   for(const g of G.countries)collect(S.base[g.id],g.polys,g);
@@ -129,38 +156,41 @@ function atlasPaintNationLabels(){
     const candidates=[[xm,ym],...([.26,.50,.74].flatMap(u=>[.24,.50,.76].map(v=>[c.x0+dx*u,c.y0+dy*v])))];
     if(c.geo?.center&&c.geo.center[0]>=c.x0&&c.geo.center[0]<=c.x1&&c.geo.center[1]>=c.y0&&c.geo.center[1]<=c.y1)candidates.splice(1,0,c.geo.center);
     let local=null;
-    for(const p of candidates){if(!test(p))continue;let spanL=0,spanR=0;
-     const step=Math.min(18,Math.max(2,c.w/8))/view.z;
-     for(let k=1;k<=8;k++){const q=[p[0]-step*k,p[1]];if(q[0]<c.x0||!test(q))break;spanL=step*k}
-     for(let k=1;k<=8;k++){const q=[p[0]+step*k,p[1]];if(q[0]>c.x1||!test(q))break;spanR=step*k}
-     const middle=[p[0]+(spanR-spanL)*.5,p[1]],available=(spanL+spanR)*view.z+Math.min(10,c.w*.3);
-     if(available<17)continue;
-     const score=available*(.6+Math.sqrt(Math.min(c.h,240))/18)-Math.hypot((p[0]-xm)*view.z,(p[1]-ym)*view.z)*.12;
-     if(!local||score>local.score)local={p:test(middle)?middle:p,available,score};
+    const angles=[0,-Math.PI/6,Math.PI/6,-Math.PI/3,Math.PI/3,-Math.PI/2+.045,Math.PI/2-.045];
+    for(const p of candidates){if(!test(p))continue;
+     for(const angle of angles){let spanL=0,spanR=0;
+      const step=Math.min(22,Math.max(2,Math.max(c.w,c.h)/15))/view.z,ux=Math.cos(angle),uy=-Math.sin(angle);
+      for(let k=1;k<=15;k++){const q=[p[0]-step*k*ux,p[1]-step*k*uy];if(q[0]<c.x0||q[0]>c.x1||q[1]<c.y0||q[1]>c.y1||!test(q))break;spanL=step*k}
+      for(let k=1;k<=15;k++){const q=[p[0]+step*k*ux,p[1]+step*k*uy];if(q[0]<c.x0||q[0]>c.x1||q[1]<c.y0||q[1]>c.y1||!test(q))break;spanR=step*k}
+      const delta=(spanR-spanL)*.5,middle=[p[0]+delta*ux,p[1]+delta*uy],available=(spanL+spanR)*view.z+Math.min(8,Math.min(c.h,c.w)*.25);
+      if(available<14)continue;
+      const score=available*(1-Math.abs(angle)*.075)-Math.hypot((p[0]-xm)*view.z,(p[1]-ym)*view.z)*.12;
+      if(!local||score>local.score)local={p:test(middle)?middle:p,available,score,angle}
+     }
     }
     if(!local)continue;
-    const label=atlasNationLabelText(id,c.geo),cap=Math.min(W<700?24:34,Math.max(12,Math.sqrt(c.score)*.145),Math.max(12,c.h*.29));
-    let size=clamp(Math.round(cap),10,39),measure=atlasNationLabelMeasure(label,size);
-    if(measure.width>local.available*.88){size=Math.floor(size*local.available*.88/measure.width);if(size<10)continue;measure=atlasNationLabelMeasure(label,size)}
+    const label=atlasNationLabelText(id,c.geo),cap=Math.min(W<700?24:37,Math.max(10,Math.sqrt(c.score)*.135),Math.max(11,Math.min(c.h,c.w)*.36));
+    let size=clamp(Math.round(cap),8,39),measure=atlasNationLabelMeasure(label,size);
+    if(measure.width>local.available*.88){size=Math.floor(size*local.available*.88/measure.width);if(size<8)continue;measure=atlasNationLabelMeasure(label,size)}
     const q=project(local.p),priority=c.score*.25+measure.width*size;
-    if(!best||priority>best.priority)best={id,label,x:q[0],y:q[1],size,width:measure.width,tracking:measure.tracking,priority};
+    if(!best||priority>best.priority)best={id,label,x:q[0],y:q[1],size,width:measure.width,tracking:measure.tracking,priority,angle:local.angle,bend:Math.min(size*.22,measure.width*.023)};
    }
    if(best)rows.push(best)
   }
   cache.key=key;cache.world=S;cache.geo=G.countries;cache.occ=S.occ;cache.rows=rows.sort((a,b)=>b.priority-a.priority)
  }
  ctx.save();let count=0;
- for(const r of cache.rows){const pad=3,rect=[r.x-r.width/2-pad,r.y-r.size*.58-pad,r.x+r.width/2+pad,r.y+r.size*.58+pad];if(rect[0]<2||rect[2]>W-2||rect[1]<2||rect[3]>H-2||labelRects.some(b=>rect[0]<b[2]&&rect[2]>b[0]&&rect[1]<b[3]&&rect[3]>b[1]))continue;labelRects.push(rect);atlasTrackedText(r.label,r.x,r.y,r.size,r.tracking);if(++count>(W<700?42:85))break}
+ for(const r of cache.rows){const pad=3,co=Math.abs(Math.cos(r.angle)),si=Math.abs(Math.sin(r.angle)),rx=r.width*.5*co+(r.size*.58+r.bend)*si+pad,ry=r.width*.5*si+(r.size*.58+r.bend)*co+pad,rect=[r.x-rx,r.y-ry,r.x+rx,r.y+ry];if(rect[0]<2||rect[2]>W-2||rect[1]<2||rect[3]>H-2||labelRects.some(b=>rect[0]<b[2]&&rect[2]>b[0]&&rect[1]<b[3]&&rect[3]>b[1]))continue;labelRects.push(rect);atlasTrackedText(r.label,r.x,r.y,r.size,r.tracking,r.angle,r.bend);if(++count>(W<700?42:85))break}
  ctx.restore()
 }
 const atlasMapCapitals=new Set(['서울','평양','베이징','도쿄','타이베이','베를린','파리','런던','바르샤바','프라하','빈','로마','모스크바','키이우','민스크','빌뉴스','리가','탈린','부다페스트','마드리드','리스본','헬싱키','스톡홀름','오슬로','코펜하겐','암스테르담','브뤼셀','베오그라드','부쿠레슈티','소피아','아테네','앙카라','워싱턴','오타와','멕시코시티','뉴델리','카이로','캔버라']);
 function atlasPaintCity(c){
  const q=project(c.p);if(q[0]<-15||q[0]>W+15||q[1]<-15||q[1]>H+15)return;
- const cap=atlasMapCapitals.has(c.name);if(view.z<27&&!cap)return;
+ const cap=atlasMapCapitals.has(c.name);if(view.z<34&&!cap||view.z<16)return;
  ctx.save();ctx.fillStyle=cap?'#fff0cb':'#e4d1b0';ctx.strokeStyle='#1a2932';ctx.lineWidth=cap?1.25:.8;
  ctx.beginPath();if(cap){const r=view.z>38?3.7:2.9;ctx.moveTo(q[0],q[1]-r);ctx.lineTo(q[0]+r,q[1]);ctx.lineTo(q[0],q[1]+r);ctx.lineTo(q[0]-r,q[1]);ctx.closePath()}else ctx.arc(...q,view.z>45?2.2:1.35,0,Math.PI*2);
  ctx.fill();ctx.stroke();ctx.restore();
- if((cap&&view.z>=14)||view.z>55)textAt(c.name,[c.p[0],c.p[1]-8/view.z],cap?10:9,'#f9e9cf')
+ if((cap&&view.z>=31)||view.z>65)textAt(c.name,[c.p[0],c.p[1]-8/view.z],cap?10:9,'#f9e9cf')
 }
 
 function drawPoly(polys,c,alpha=.35,border=true){if(!atlasVisible(polys))return;if(typeof Path2D==='function'){ctx.save();atlasWorldTransform();ctx.globalAlpha=alpha;ctx.fillStyle=c;const paths=[];for(const poly of polys){let arr=atlasSinglePoly.get(poly);if(!arr){arr=[poly];atlasSinglePoly.set(poly,arr)}if(atlasVisible(arr))paths.push(atlasWorldPath(arr))}for(const p of paths)ctx.fill(p,'evenodd');ctx.globalAlpha=1;if(border){ctx.strokeStyle=atlasLook().border;ctx.lineWidth=(atlasCinematic()?(view.z>45?1.35:1.1):(view.z>45?1.05:.85))/view.z;for(const p of paths)ctx.stroke(p)}ctx.restore();return}polyPath(polys);ctx.globalAlpha=alpha;ctx.fillStyle=c;ctx.fill('evenodd');ctx.globalAlpha=1;if(border){ctx.strokeStyle=atlasLook().border;ctx.lineWidth=view.z>45?1.05:.85;ctx.stroke()}}
@@ -198,7 +228,7 @@ function presetRegions(){return pres==='imported'?imported:(P[pres]||[])}functio
   const p=project([left,top]);ctx.drawImage(source,(left+180)*sw/360,(90-top)*sh/180,(right-left)*sw/360,(top-bottom)*sh/180,p[0],p[1],(right-left)*view.z,(top-bottom)*view.z);return true
  }
 
-const mapBaseCache=document.createElement('canvas');let mapBaseKey='',mapBaseState=null,mapBaseGeo=null,mapBaseClaims=null,mapOccKey='',mapOccRef=null,mapOccState=null,mapOccGeo=null,mapOccCount=0,mapOccPrefix=[];let labelRects=[];function draw(){if(!S||!W||!H)return;labelRects=[];ctx.lineJoin='round';ctx.lineCap='round';const colorKey=S.countries.map(c=>c.id+':'+c.color).join('|'),viewKey=[C.width,C.height,W,H,view.lon,view.lat,view.z].join('/'),baseKey=viewKey+'/'+(window.atlasMapLook||'cinema')+'/'+!!window.atlasMapGrid+'/'+layers.relief+'/'+layers.politics+'/'+layers.river+'/'+(reliefBitmap?.width||img.naturalWidth)+'/'+S.claims.length+'/'+JSON.stringify(S.base)+'/'+colorKey;const mainCtx=ctx;if(mapBaseKey!==baseKey||mapBaseState!==S||mapBaseGeo!==G.countries||mapBaseClaims!==S.claims){if(mapBaseCache.width!==C.width||mapBaseCache.height!==C.height){mapBaseCache.width=C.width;mapBaseCache.height=C.height}ctx=mapBaseCache.getContext('2d');ctx.setTransform(C.width/W,0,0,C.height/H,0,0);ctx.lineJoin='round';ctx.lineCap='round';ctx.clearRect(0,0,W,H);atlasSeaAndCoast();if(!atlasCinematic()&&!(layers.relief&&paintRelief())||atlasCinematic()&&typeof Path2D!=='function')for(let g of G.countries)drawPoly(g.polys,atlasLook().land,1,false);if(layers.politics){for(let g of G.countries){let id=S.base[g.id];if(id)drawPoly(g.polys,atlasTerritoryColor(id),.99)}const visibleClaims=S.claims.filter(c=>atlasVisible(c.polys));if(visibleClaims.length){ctx.save();clipLand();for(const c of visibleClaims)drawPoly(c.polys,atlasTerritoryColor(c.owner),.99);ctx.restore()}}atlasOverlayRelief();if(layers.river){let left=unproject([0,H]),right=unproject([W,0]);for(let ri=0;ri<G.rivers.length;ri++){let r=G.rivers[ri],b=riverBoxes[ri];if(b[2]<left[0]||b[0]>right[0]||b[3]<left[1]||b[1]>right[1])continue;if(view.z<10&&r.length<30)continue;strokeLine(r,'#558aafaa',view.z>60?1.25:.65)}}mapBaseKey=baseKey;mapBaseState=S;mapBaseGeo=G.countries;mapBaseClaims=S.claims;ctx=mainCtx}if(!window.atlasCaptureLayers){ctx.clearRect(0,0,W,H);ctx.drawImage(mapBaseCache,0,0,W,H)}if(layers.occupation&&S.occ.length){let main=ctx;const activeWarIds=new Set((S.wars||[]).filter(w=>w.active).map(w=>w.id));const ok=viewKey+'/'+colorKey+'/'+(window.atlasMapLook||'cinema')+'/'+[...activeWarIds].join(',')+'/'+S.claims.length+'/'+JSON.stringify(S.base);if(mapOccKey!==ok||mapOccState!==S||mapOccGeo!==G.countries||mapOccRef!==S.occ||mapOccCount!==S.occ.length){const resized=occCanvas.width!==C.width||occCanvas.height!==C.height;if(resized){occCanvas.width=C.width;occCanvas.height=C.height}const canAppend=!resized&&mapOccKey===ok&&mapOccState===S&&mapOccGeo===G.countries&&mapOccRef&&mapOccCount<=S.occ.length&&mapOccPrefix.every((o,j)=>S.occ[j]===o)&&S.occ.slice(mapOccCount).every(o=>o.warVector&&o.owner);ctx=occCanvas.getContext('2d');ctx.setTransform(C.width/W,0,0,C.height/H,0,0);ctx.lineJoin='round';ctx.lineCap='round';if(!canAppend)ctx.clearRect(0,0,W,H);else{ctx.save();clipLand()}for(let oi=canAppend?mapOccCount:0;oi<S.occ.length;oi++){let o=S.occ[oi];let ring=o.polys[0]?.[0];if(!ring?.length||!atlasVisible(o.polys))continue;ctx.globalCompositeOperation='destination-out';ctx.fillStyle='#000';if(typeof Path2D==='function'){atlasWorldTransform();ctx.fill(o.warVector?atlasExactWorldPath(o.polys):atlasWorldPath(o.polys),'evenodd');atlasScreenTransform()}else{polyPath(o.polys);ctx.fill('evenodd')}ctx.globalCompositeOperation='source-over';if(!o.owner)continue;let own=o.owner,kind=o.warVector&&activeWarIds.has(o.warId)?'temp':'occ',shade=atlasTerritoryColor(own,kind);
+const mapBaseCache=document.createElement('canvas');let mapBaseKey='',mapBaseState=null,mapBaseGeo=null,mapBaseClaims=null,mapOccKey='',mapOccRef=null,mapOccState=null,mapOccGeo=null,mapOccCount=0,mapOccPrefix=[];let labelRects=[];function draw(){if(!S||!W||!H)return;labelRects=[];ctx.lineJoin='round';ctx.lineCap='round';const colorKey=S.countries.map(c=>c.id+':'+c.color).join('|'),viewKey=[C.width,C.height,W,H,view.lon,view.lat,view.z].join('/'),baseKey=viewKey+'/'+(window.atlasMapLook||'cinema')+'/'+!!window.atlasMapGrid+'/'+layers.relief+'/'+layers.politics+'/'+layers.river+'/'+(reliefBitmap?.width||img.naturalWidth)+'/'+S.claims.length+'/'+JSON.stringify(S.base)+'/'+colorKey;const mainCtx=ctx;if(mapBaseKey!==baseKey||mapBaseState!==S||mapBaseGeo!==G.countries||mapBaseClaims!==S.claims){if(mapBaseCache.width!==C.width||mapBaseCache.height!==C.height){mapBaseCache.width=C.width;mapBaseCache.height=C.height}ctx=mapBaseCache.getContext('2d');ctx.setTransform(C.width/W,0,0,C.height/H,0,0);ctx.lineJoin='round';ctx.lineCap='round';ctx.clearRect(0,0,W,H);atlasSeaAndCoast();if(!atlasCinematic()&&!(layers.relief&&paintRelief())||atlasCinematic()&&typeof Path2D!=='function')for(let g of G.countries)drawPoly(g.polys,atlasLook().land,1,false);if(layers.politics){for(let g of G.countries){let id=S.base[g.id];if(id)drawPoly(g.polys,atlasTerritoryColor(id),.99)}const visibleClaims=S.claims.filter(c=>atlasVisible(c.polys));if(visibleClaims.length){ctx.save();clipLand();for(const c of visibleClaims)drawPoly(c.polys,atlasTerritoryColor(c.owner),.99);ctx.restore()}}atlasOverlayRelief();if(layers.river){let left=unproject([0,H]),right=unproject([W,0]);for(let ri=0;ri<G.rivers.length;ri++){let r=G.rivers[ri],b=riverBoxes[ri];if(b[2]<left[0]||b[0]>right[0]||b[3]<left[1]||b[1]>right[1])continue;if(view.z<10&&r.length<30)continue;strokeLine(r,atlasCinematic()?'#17222a99':'#558aafaa',view.z>60?1.25:.65)}}mapBaseKey=baseKey;mapBaseState=S;mapBaseGeo=G.countries;mapBaseClaims=S.claims;ctx=mainCtx}if(!window.atlasCaptureLayers){ctx.clearRect(0,0,W,H);ctx.drawImage(mapBaseCache,0,0,W,H)}if(layers.occupation&&S.occ.length){let main=ctx;const activeWarIds=new Set((S.wars||[]).filter(w=>w.active).map(w=>w.id));const ok=viewKey+'/'+colorKey+'/'+(window.atlasMapLook||'cinema')+'/'+[...activeWarIds].join(',')+'/'+S.claims.length+'/'+JSON.stringify(S.base);if(mapOccKey!==ok||mapOccState!==S||mapOccGeo!==G.countries||mapOccRef!==S.occ||mapOccCount!==S.occ.length){const resized=occCanvas.width!==C.width||occCanvas.height!==C.height;if(resized){occCanvas.width=C.width;occCanvas.height=C.height}const canAppend=!resized&&mapOccKey===ok&&mapOccState===S&&mapOccGeo===G.countries&&mapOccRef&&mapOccCount<=S.occ.length&&mapOccPrefix.every((o,j)=>S.occ[j]===o)&&S.occ.slice(mapOccCount).every(o=>o.warVector&&o.owner);ctx=occCanvas.getContext('2d');ctx.setTransform(C.width/W,0,0,C.height/H,0,0);ctx.lineJoin='round';ctx.lineCap='round';if(!canAppend)ctx.clearRect(0,0,W,H);else{ctx.save();clipLand()}for(let oi=canAppend?mapOccCount:0;oi<S.occ.length;oi++){let o=S.occ[oi];let ring=o.polys[0]?.[0];if(!ring?.length||!atlasVisible(o.polys))continue;ctx.globalCompositeOperation='destination-out';ctx.fillStyle='#000';if(typeof Path2D==='function'){atlasWorldTransform();ctx.fill(o.warVector?atlasExactWorldPath(o.polys):atlasWorldPath(o.polys),'evenodd');atlasScreenTransform()}else{polyPath(o.polys);ctx.fill('evenodd')}ctx.globalCompositeOperation='source-over';if(!o.owner)continue;let own=o.owner,kind=o.warVector&&activeWarIds.has(o.warId)?'temp':'occ',shade=atlasTerritoryColor(own,kind);
 if(typeof Path2D==='function'){
  ctx.save();atlasWorldTransform();const patch=o.warVector?atlasExactWorldPath(o.polys):atlasWorldPath(o.polys);ctx.clip(patch,'evenodd');ctx.fillStyle=shade;ctx.fill(patch,'evenodd');
  const ob=atlasBounds(o.polys),overlap=p=>{const b=atlasBounds(p);return b[0]<=ob[2]&&b[2]>=ob[0]&&b[1]<=ob[3]&&b[3]>=ob[1]};
@@ -324,12 +354,13 @@ setInterval(()=>clockPulse(performance.now()),10);new ResizeObserver(resize).obs
   function seeded(f,i,day){let h=2166136261;for(const c of `${f.id}/${i}/${day}`){h=Math.imul(h^c.charCodeAt(0),16777619)}return ((h^(h>>>16))>>>0)/4294967296}
   function permitted(f,p){if(!geography(p))return false;const c=control(p);return !c||c===f.owner||allied(c,f.owner)||c===f.enemyOwner||allied(c,f.enemyOwner)}
   function permittedStep(f,a,b){return [.2,.4,.6,.8,1].every(t=>permitted(f,lerp(a,b,t)))}
-  function paint(f,a,b,c,d){if((S.wars||[]).some(w=>w.active&&((w.a===f.owner&&w.b===f.enemyOwner)||(w.b===f.owner&&w.a===f.enemyOwner))))return false;const center=lerp(lerp(a,b,.5),lerp(c,d,.5),.5);const orig=legal(center),cur=control(center);if(!geography(center)||!permitted(f,center))return false;
-    const owner=f.kind==='후퇴'?f.enemyOwner:(allied(orig,f.owner)&&orig!==f.owner?null:f.owner);
-    if(f.kind==='후퇴'&&cur!==f.owner)return false;
-    if(f.kind!=='후퇴'&&(cur===f.owner||allied(cur,f.owner)))return false;
-    if(!owner&&!orig)return false;
-    S.occ.push({owner,polys:[[[a,b,d,c,a]]],front:f.id});return true;
+  function paint(f,a,b){
+    if((S.wars||[]).some(w=>w.active&&((w.a===f.owner&&w.b===f.enemyOwner)||(w.b===f.owner&&w.a===f.enemyOwner))))return false;
+    const target=f.kind==='후퇴'?f.owner:f.enemyOwner,owner=f.kind==='후퇴'?f.enemyOwner:f.owner;
+    if(!target||!owner||target===owner||dist(a,b)<1e-8)return false;
+    const r=.044,depth=.022,ring=atlasBrushRing(a,b,r,depth);
+    try{const area=atlasLegacyBrushArea(target,ring);if(!area.length)return false;
+    S.occ.push({owner,polys:area,front:f.id});return true}catch(e){return false}
   }
   tick=function(){
     snapshot();S.time+=86400000;const day=Math.floor(S.time/86400000);
@@ -352,7 +383,7 @@ setInterval(()=>clockPulse(performance.now()),10);new ResizeObserver(resize).obs
       // Neighboring sectors remain connected, but never force stalled sectors to move.
       for(let i=0;i<ns.length;i++)next[i]=Math.max(a[i],Math.min(next[i],(next[i-1]??1)+.16,(next[i+1]??1)+.16));
       for(let i=0;i<ns.length-1;i++){const p=pos(f,ns[i],a[i]),q=pos(f,ns[i+1],a[i+1]),r=pos(f,ns[i],next[i]),t=pos(f,ns[i+1],next[i+1]);if(next[i]===a[i]&&next[i+1]===a[i+1])continue;if(!permittedStep(f,lerp(p,q,.5),lerp(r,t,.5))){next[i]=a[i];next[i+1]=a[i+1]}}
-      for(let i=0;i<ns.length-1;i++){if(next[i]===a[i]&&next[i+1]===a[i+1])continue;const p=pos(f,ns[i],a[i]),q=pos(f,ns[i+1],a[i+1]),r=pos(f,ns[i],next[i]),t=pos(f,ns[i+1],next[i+1]);if(paint(f,p,q,r,t))painted++}
+      for(let i=0;i<ns.length;i++){if(next[i]<=a[i]+1e-8)continue;const p=pos(f,ns[i],a[i]),q=pos(f,ns[i],next[i]);if(paint(f,p,q))painted++}
       for(let i=0;i<ns.length;i++){if(next[i]>a[i]+1e-7)advanced++;ns[i].v=next[i]}
       f.progress=ns.reduce((sum,n)=>sum+n.v,0)/ns.length;
       f.sectorStats={total:ns.length,advanced,halted,river,painted};
@@ -8192,11 +8223,11 @@ return (function wrapper(L){
   const result=[];
   for(const o of w.orders){const old=oldLines.find(l=>l.id===o.line);if(!old||!o.targets?.length)continue;
    const src=old.p.slice(o.first,o.last+1);if(src.length!==o.targets.length||src.length<2)continue;
-   let fragments=0;const grid=new Map(),cell=.025,pad=.0021;for(let j=1;j<src.length;j++){const a=src[j-1],b=src[j];for(let x=Math.floor((Math.min(a[0],b[0])-pad)/cell);x<=Math.floor((Math.max(a[0],b[0])+pad)/cell);x++)for(let y=Math.floor((Math.min(a[1],b[1])-pad)/cell);y<=Math.floor((Math.max(a[1],b[1])+pad)/cell);y++){const k=x+':'+y;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(j)}}
+   let fragments=0;const grid=new Map(),cell=.05,pad=.058;for(let j=1;j<src.length;j++){const a=src[j-1],b=src[j];for(let x=Math.floor((Math.min(a[0],b[0])-pad)/cell);x<=Math.floor((Math.max(a[0],b[0])+pad)/cell);x++)for(let y=Math.floor((Math.min(a[1],b[1])-pad)/cell);y<=Math.floor((Math.max(a[1],b[1])+pad)/cell);y++){const k=x+':'+y;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(j)}}
    for(const l of newLines){let run=[];
     const flush=()=>{if(run.length>=2){const first=run[0].i,last=run[run.length-1].i,targets=run.map(x=>x.target),remaining=targets.reduce((a,p,i)=>a+dist(p,l.p[first+i]),0)/targets.length,progress=clamp(1-remaining/Math.max(o.initial,.000001),0,1);result.push({...o,id:fragments++?uid():o.id,line:l.id,first,last,targets,remaining,progress,status:remaining<.001?'reached':'active'})}run=[]};
     for(let i=0;i<l.p.length;i++){const p=l.p[i];let best=null;for(const j of grid.get(Math.floor(p[0]/cell)+':'+Math.floor(p[1]/cell))||[]){const q=projection(p,src[j-1],src[j]);if(!best||q.d<best.d)best={...q,j}}
-     if(!best||best.d>.002){flush();continue}
+     if(!best||best.d>.055){flush();continue}
      run.push({i,target:lerp(o.targets[best.j-1],o.targets[best.j],best.t)})
     }flush()
    }
@@ -8665,13 +8696,13 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
 
  function assignGroup(g){if(g.eliminated||g.surrendered){g.line=null;return}if(g.reserveHold){g.war=null;g.line=null;return}if(g.autoWar&&g.autoFollow!==false&&!g.order){const w=S.wars.find(w=>w.id===g.autoWar&&w.active);if(w){g.war=w.id;if(g.line&&!w.lines?.some(l=>l.id===g.line))g.line=null;return}}g.war=g.autoWar||null;g.line=null;const n=closestFront(g.owner,g.p,g.autoWar||null);if(n&&n.d<.15){g.war=n.w.id;g.line=n.l.id}}
  function assignCompanies(){for(const g of S.companyGroups)assignGroup(g)}
- function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;if(g.eliminated||g.surrendered){g.order=null;continue}const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='landing'&&g.type!=='marine'){g.order=null;g.status='해병 전용 명령';continue}if(o.kind==='landing'&&!o.embarked){o.embarked=true;g.status='상륙 수송 준비';continue}if(o.kind==='operation'&&['guard','fire','reserve'].includes(g.role||branchRole[g.type])){g.order=null;g.status='지원·방어 병과: 이동 또는 배치 명령 사용';continue}if(o.kind==='move'){
+ function moveCompanies(){for(const g of S.companyGroups){g.opContact=false;g.opFrom=null;if(g.eliminated||g.surrendered){g.order=null;continue}const o=g.order;if(!o||!o.points?.length)continue;if(o.kind==='landing'&&g.type!=='marine'){g.order=null;g.status='해병 전용 명령';continue}if(o.kind==='landing'&&!o.embarked){o.embarked=true;g.status='상륙 수송 준비';continue}if(o.kind==='operation'&&['guard','fire','reserve'].includes(g.role||branchRole[g.type])){g.order=null;g.status='지원·방어 병과: 이동 또는 배치 명령 사용';continue}if(o.kind==='move'){
  const to=o.destination||o.points[o.points.length-1];o.destination=to.slice();
  if(!gameDomesticPoint(g.owner,g.p)||!gameDomesticPoint(g.owner,to)){g.status='국내 이동만 가능';continue}
  o.abstractProgress=(o.abstractProgress||0)+.25;
  if(o.abstractProgress>=1){g.p=to.slice();g.corrected=true;g.order=null;g.status='게임 이동 완료'}else g.status='게임 이동 대기열';continue
- }const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.p=q;if(o.kind==='landing'&&!rawControl(q))o.atSea=true;g.opContact=(o.kind==='operation'||o.kind==='landing'&&o.atSea)&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?(o.atSea?'상륙 완료 · 육상전':'승선 이동'):'해상 수송 중'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':o.kind==='landing'?(o.atSea?'상륙 완료':'해상 구간 없음'):'목표 도달'}}}}
- function resolveCompanyOperations(){const groups=new Map();for(const g of S.companyGroups){if(!g.opContact||!branchProfile[g.type]?.front||g.active===0)continue;const enemy=rawControl(g.p);if(!enemy||enemy===g.owner)continue;const w=S.wars.find(w=>w.active&&pair(w,g.owner,enemy));if(!w||w.mobilization?.phase==='assembly')continue;const k=w.id+'/'+g.owner;let group=groups.get(k);if(!group){group={w,owner:g.owner,enemy,polys:[],positions:[]};groups.set(k,group)}const r=.012,ring=Array.from({length:9},(_,i)=>[g.p[0]+r*Math.cos(i*Math.PI/4),g.p[1]+r*Math.sin(i*Math.PI/4)]);ring[8]=ring[0].slice();group.polys.push([ring]);group.positions.push(g.p)}
+ }const target=o.points[o.index||0];if(!target){g.order=null;g.status='대기';continue}const d=dist(g.p,target),step=.04*(branchProfile[g.type]?.mob||1)*(o.transport?1.5:1),q=d<=step?target.slice():lerp(g.p,target,step/d);const ok=[.25,.5,.75,1].every(t=>{const c=rawControl(lerp(g.p,q,t));return o.kind==='move'?gameDomesticPoint(g.owner,lerp(g.p,q,t)):c===g.owner||allied(g.owner,c)||g.type==='marine'&&o.kind==='landing'&&!c||(o.kind==='operation'||o.kind==='landing')&&S.wars.some(w=>w.active&&w.mobilization?.phase!=='assembly'&&pair(w,g.owner,c))});if(!ok){if(o.kind==='move')o.transportChecked=false;g.status=o.transport?'도로 연결 대기':'경계 대기';continue}g.opFrom=g.p.slice();g.p=q;if(o.kind==='landing'&&!rawControl(q))o.atSea=true;g.opContact=(o.kind==='operation'||o.kind==='landing'&&o.atSea)&&!!rawControl(q);g.status=o.kind==='landing'?(rawControl(q)?(o.atSea?'상륙 완료 · 육상전':'승선 이동'):'해상 수송 중'):o.kind==='operation'?'작전 중':o.kind==='line'?'선형 배치 중':'이동 중';if(d<=step){o.index=(o.index||0)+1;if(o.index>=o.points.length){g.order=null;g.status=o.kind==='line'?'선형 배치 완료':o.kind==='landing'?(o.atSea?'상륙 완료':'해상 구간 없음'):'목표 도달'}}}}
+ function resolveCompanyOperations(){const groups=new Map();for(const g of S.companyGroups){if(!g.opContact||!branchProfile[g.type]?.front||g.active===0)continue;const enemy=rawControl(g.p);if(!enemy||enemy===g.owner)continue;const w=S.wars.find(w=>w.active&&pair(w,g.owner,enemy));if(!w||w.mobilization?.phase==='assembly')continue;const k=w.id+'/'+g.owner;let group=groups.get(k);if(!group){group={w,owner:g.owner,enemy,polys:[],positions:[]};groups.set(k,group)}const from=g.opFrom||g.p,r=.018,depth=.012,ring=atlasBrushRing(from,g.p,r,depth);if(ring.length<4)continue;group.polys.push([ring]);group.positions.push(from,g.p);(group.strokes??=[]).push({brush:true,war:w.id,id:g.id,owner:g.owner,from,to:g.p.slice(),r,depth})}
  for(const v of groups.values()){try{const box=lineBounds([{p:v.positions}],.03),enemy=region(v.enemy,box),area=clip.intersection(clip.union(v.polys),enemy);if(!area.length)continue;const old=ensure(v.w);S.occ.push({owner:v.owner,polys:area,warVector:true,warId:v.w.id});const allBox=lineBounds([...old,{p:v.positions}],.25);reconcile(v.w,old,allBox);S.battles.unshift({id:uid(),date:date(),front:v.w.id,name:name(v.owner)+' · 독립 중대 작전',terrain:'샌드박스 지역 변화',won:true,loss:0,p:v.positions[0]});if(S.battles.length>300)S.battles.pop()}catch(e){v.w.geometryError=String(e.message||e)}}}
 
 
@@ -9053,30 +9084,23 @@ function automaticArmyPreset(id,exclude=null,defending=false){
  // Sector displacement is tied to an actual nearby combat company.
  const ATLAS_FRONT_MAX_STEP=.031,ATLAS_FRONT_MAX_EDGE=.095;
  function atlasFrontSupport(w,l,index){
-  const bins=new Map(),size=.15;
+  const bins=new Map(),size=.12;
   for(const g of index?.get(l.id)||[]){
-   if((g.owner!==w.a&&g.owner!==w.b)||g.transferPending||g.unplaced||g.eliminated||g.surrendered||!(g.active>0)||!branchProfile[g.type]?.front)continue;
-   const role=g.role||branchRole[g.type]||'line';
-   if(role==='guard'||role==='reserve'||role==='fire')continue;
-   const key=Math.floor(g.p[0]/size)+','+Math.floor(g.p[1]/size);
-   let row=bins.get(key);if(!row)bins.set(key,row=[]);row.push(g);
+   if((g.owner!==w.a&&g.owner!==w.b)||g.transferPending||g.unplaced||g.eliminated||g.surrendered||!(g.active>0)||!branchProfile[g.type]?.front||g.order)continue;
+   const role=g.role||branchRole[g.type]||'line';if(role==='guard'||role==='reserve'||role==='fire')continue;
+   const key=Math.floor(g.p[0]/size)+','+Math.floor(g.p[1]/size);let row=bins.get(key);if(!row)bins.set(key,row=[]);row.push(g)
   }
   return (p,side)=>{
-   const x=Math.floor(p[0]/size),y=Math.floor(p[1]/size);
-   for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)
-    for(const g of bins.get(i+','+j)||[]){
-     const r=branchProfile[g.type];
-     if(g.owner===side&&dist(p,g.p)<=.125+Math.min(.035,(r.mob||1)*.015))return true;
-    }
-   return false
+   const x=Math.floor(p[0]/size),y=Math.floor(p[1]/size);let best=null,dd=.105;
+   for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++)for(const g of bins.get(i+','+j)||[]){
+    if(g.owner!==side)continue;const d=dist(p,g.p);if(d<dd){dd=d;best=g}
+   }
+   return best
   }
  }
-
- // Game entity movement and map deformation share one transaction.
- // Proposed map displacement is a ceiling, not an independent source of territory.
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const supported=atlasFrontSupport(w,l,batch?.groupIndex),next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
-  const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
+  const candidates=new Map();const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
   const lengths=[0];for(let i=1;i<old.length;i++)lengths.push(lengths[i-1]+dist(old[i-1],old[i]));
   const total=lengths[lengths.length-1]||1;
   for(let i=0;i<old.length;i++){
@@ -9093,83 +9117,28 @@ function automaticArmyPreset(id,exclude=null,defending=false){
    }else{
     if(!d.sign||d.step<1e-6)continue;side=d.sign===1?w.a:w.b;step=d.step;goal=[p[0]-n[0]*step*d.sign,p[1]-n[1]*step*d.sign]
    }
-   if(!supported(p,side))continue;
+   const company=supported(p,side);if(!company)continue;
     const delta=dist(p,goal);if(!Number.isFinite(delta)||delta<1e-7)continue;
     if(delta>ATLAS_FRONT_MAX_STEP)goal=lerp(p,goal,ATLAS_FRONT_MAX_STEP/delta);
-    if(valid(p,goal,w,side)){next[i]=goal;moved[i]=side===w.a?1:-1}
+    const enemy=side===w.a?w.b:w.a;
+   if(!valid(p,goal,w,side)||rawControl(goal)!==enemy)continue;
+   const proximity=dist(company.p,p),previous=candidates.get(company.id);
+   if(!previous||proximity<previous.proximity)candidates.set(company.id,{company,side,i,p,goal,proximity})
+  }
+  // Each live formation earns one short stroke, not an entire displaced front segment.
+  // Round, overlapping footprints combine naturally; gaps remain until another brush reaches them.
+  const strokes=[];
+  for(const {company,side,i,p,goal} of candidates.values()){
+   const r=.041+Math.min(.013,(branchProfile[company.type]?.mob||1)*.008),depth=Math.min(.023,r*.55);
+   const ring=atlasBrushRing(p,goal,r,depth);
+   if(ring.length<4)continue;
+   batch.groups[side].push([[ring]]);strokes.push({brush:true,war:w.id,id:l.id,owner:side,from:p.slice(),to:goal.slice(),r,depth});
+   next[i]=goal;moved[i]=side===w.a?1:-1
   }
   if(closed){next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}
-  // Discard transitions whose swept midpoint would leave the two-party region.
-  for(let i=1;i<old.length;i++){if(!moved[i]&&!moved[i-1])continue;const side=moved[i]===1||moved[i-1]===1?w.a:w.b;if(!valid(lerp(old[i-1],old[i],.5),lerp(next[i-1],next[i],.5),w,side)){next[i]=old[i];next[i-1]=old[i-1];moved[i]=moved[i-1]=0}}
-  if(closed){if(!moved[0]||!moved[moved.length-1]){next[0]=old[0];next[next.length-1]=old[old.length-1];moved[0]=moved[moved.length-1]=0}else{next[next.length-1]=next[0].slice();moved[moved.length-1]=moved[0]}}
-  // All movement originates at a live company. If a detailed outline has a
-  // bad station correspondence, retry with the already validated local curve.
-  const movement=moved.filter(Boolean).length;if(!movement)return 0;
-  const cumulative=line=>{const a=[0];for(let i=1;i<line.length;i++)a.push(a[i-1]+dist(line[i-1],line[i]));const sum=a[a.length-1]||1;return a.map(x=>x/sum)};
-  const ot=cumulative(old);
-  function ribbon(exact){
-   const groups={[w.a]:[],[w.b]:[]},animFrom=[],animTo=[],nodes=[];
-   const et=exact===old?ot:atlasOutlineStations(exact,old,ot,cumulative(exact));
-   const ts=exact===old?ot:[...ot,...et].sort((a,b)=>a-b).filter((v,i,a)=>!i||v-a[i-1]>1e-10);
-   let oi=0,ei=0,rejected=0;
-   for(const t of ts){
-    while(oi+1<ot.length-1&&ot[oi+1]<t)oi++;
-    while(ei+1<et.length-1&&et[ei+1]<t)ei++;
-    const f=clamp((t-ot[oi])/(ot[oi+1]-ot[oi]||1),0,1),g=clamp((t-et[ei])/(et[ei+1]-et[ei]||1),0,1);
-    const p=lerp(exact[ei],exact[ei+1],g),d0=[next[oi][0]-old[oi][0],next[oi][1]-old[oi][1]],d1=[next[oi+1][0]-old[oi+1][0],next[oi+1][1]-old[oi+1][1]];
-    const sa=moved[oi],sb=moved[oi+1],q=atlasBoundaryOffset(p,d0,d1,f),side=dist(p,q)<1e-10?0:sa===sb?sa:!sa?sb:!sb?sa:f<.5?sa:sb;
-    if(!p.every(Number.isFinite))return null;
-    if(!q.every(Number.isFinite)||dist(p,q)>ATLAS_FRONT_MAX_STEP*1.08){nodes.push({p,q:p.slice(),side:0});rejected++;continue}
-    nodes.push({p,q,side})
-   }
-   // Subdivide long or sharply turning edges. A failed microstrip never cancels
-   // the rest of a connected front. Degenerate triangles are simply zero area.
-   function addStrip(a,b,c,d,sign,depth=0){
-    if(!sign||dist(a,c)+dist(b,d)<1e-8)return true;
-    if(Math.max(dist(a,b),dist(c,d))>.045&&depth<10){
-     const x=lerp(a,b,.5),y=lerp(c,d,.5);
-     const first=addStrip(a,x,c,y,sign,depth+1),second=addStrip(x,b,y,d,sign,depth+1);
-     return first&&second
-    }
-    const u=quad(a,b,c,d);if(u){groups[sign===1?w.a:w.b].push(u);return true}
-    // A crossing sweep is ambiguous; it must not paint an artificial polygon.
-    const tiny=Math.abs((b[0]-a[0])*(d[1]+c[1]-a[1]-b[1])-(b[1]-a[1])*(d[0]+c[0]-a[0]-b[0]))<1e-10;
-    if(tiny)return true;
-    rejected++;return false
-   }
-   const visible=nodes.map(n=>n.p.slice());
-   for(let i=1;i<nodes.length;i++){
-    const {p:a,q:c,side:ma}=nodes[i-1],{p:b,q:d,side:mb}=nodes[i];
-    if(!ma&&!mb)continue;
-    let ok;
-    if(ma&&mb&&ma!==mb){const da=dist(a,c),db=dist(b,d),x=lerp(a,b,da/(da+db||1));const u=addStrip(a,x,c,x,ma),v=addStrip(x,b,x,d,mb);ok=u&&v}
-    else ok=addStrip(a,b,c,d,ma||mb);
-    if(ok){visible[i-1]=c.slice();visible[i]=d.slice()}
-   }
-   // Resample the visible contour too, so every render mask stays local.
-   for(let i=0;i<nodes.length;i++){
-    if(!i){animFrom.push(nodes[i].p);animTo.push(visible[i]);continue}
-    const a=nodes[i-1].p,b=nodes[i].p,c=visible[i-1],d=visible[i],n=Math.max(1,Math.ceil(Math.max(dist(a,b),dist(c,d))/.045));
-    for(let j=1;j<=n;j++){animFrom.push(lerp(a,b,j/n));animTo.push(lerp(c,d,j/n))}
-   }
-   if(!groups[w.a].length&&!groups[w.b].length)return null;
-   if(rejected)w.rejectedGeometry=(w.rejectedGeometry||0)+rejected;
-   return {groups,animFrom,animTo}
-  }
-  const outline=l.boundary?.length>=2?l.boundary:old;
-  let sweep=ribbon(outline);
-  if(!sweep&&outline!==old){sweep=ribbon(old);if(sweep)w.outlineFallback=(w.outlineFallback||0)+1}
-  if(!sweep){w.rejectedGeometry=(w.rejectedGeometry||0)+1;return 0}
-  const {groups,animFrom,animTo}=sweep;
-  if(batch){for(const side of countriesOf(w))for(const q of groups[side])batch.groups[side].push(q);batch.moves.push({l,next,active,movement,animFrom,animTo});return movement}
-  const patches=[];try{for(const side of countriesOf(w)){const qs=groups[side];if(!qs.length)continue;const swept=clip.union(...qs);if(!swept.length)continue;const bb=[Infinity,Infinity,-Infinity,-Infinity];for(const p of swept){let b=bounds(p[0]);bb[0]=Math.min(bb[0],b[0]);bb[1]=Math.min(bb[1],b[1]);bb[2]=Math.max(bb[2],b[2]);bb[3]=Math.max(bb[3],b[3])}const enemy=side===w.a?w.b:w.a,localBox=[bb[0]-.0001,bb[1]-.0001,bb[2]+.0001,bb[3]+.0001],def=working?localPolys(working[enemy],localBox,rect(localBox)):region(enemy,localBox);if(!def.length)continue;const result=clip.intersection(swept,def);if(result.length)patches.push({owner:side,polys:result,warVector:true,warId:w.id})}}
-  catch(e){w.geometryError=String(e.message||e);return 0}
-  if(!patches.length)return 0;
-  // Commit vector area and matching line atomically.
-  if(working){const updated={[w.a]:working[w.a],[w.b]:working[w.b]};try{for(const patch of patches){const enemy=patch.owner===w.a?w.b:w.a;updated[patch.owner]=union(updated[patch.owner],patch.polys);updated[enemy]=subtract(updated[enemy],patch.polys)}}catch(e){w.geometryError=String(e.message||e);return 0}working[w.a]=updated[w.a];working[w.b]=updated[w.b]}S.occ.push(...patches);l.p=next;l.boundary=null;
-  for(const o of active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(l.p[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}
-  for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
-  return moved.filter(Boolean).length
+  if(!strokes.length)return 0;
+  batch.moves.push({l,next,active,movement:strokes.length,strokes});
+  return strokes.length
  }
  // Reject a vector-clip result that covers more ground than its actual local strips.
  function atlasVectorArea(polys){
@@ -9197,15 +9166,15 @@ function automaticArmyPreset(id,exclude=null,defending=false){
    for(const side of countriesOf(w)){const qs=batch.groups[side];if(!qs.length)continue;const enemy=side===w.a?w.b:w.a;
     // One boolean operation per side against a shared start-of-turn area.
     const proposed=atlasVectorArea(qs.flat()),swept=clip.union(...qs);if(!swept.length)continue;
-     if(atlasVectorArea(swept)>proposed*1.035+1e-7)throw Error('front strip union exceeded proposed area');
+     if(atlasVectorArea(swept)>proposed*1.035+1e-7)throw Error('brush union exceeded proposed area');
      const bb=lineBounds(swept.map(p=>({p:p[0]})),.0001);if(!bb)continue;const def=working?working[enemy]:region(enemy,bb),area=clip.intersection(swept,def);
-     if(atlasVectorArea(area)>proposed*1.035+1e-7)throw Error('front territory growth exceeds actual company movement');
+     if(atlasVectorArea(area)>proposed*1.035+1e-7)throw Error('brush growth exceeded source geometry');
      if(area.length)patches.push({owner:side,polys:area,warVector:true,warId:w.id})}
    if(!patches.length)return 0;
    if(working){const oldA=working[w.a],oldB=working[w.b],pa=patches.find(p=>p.owner===w.a)?.polys||[],pb=patches.find(p=>p.owner===w.b)?.polys||[];
     const a=union(subtract(oldA,pb),pa),b=working.domain?subtract(working.domain,a):union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
    S.occ.push(...patches);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
-   for(const m of batch.moves){m.l.p=m.next;m.l.boundary=null;for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.l.p[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
+   for(const m of batch.moves){for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.next[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
    return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
@@ -9232,7 +9201,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   l.p=l.p.slice(0,first).concat(newSource,l.p.slice(first+source.length));allocationCache.delete(w);
   w.orders.push({id:uid(),group:uid(),side:actor,line:l.id,first,last:newLast,goal,targets,initial,remaining:initial,progress:0,status:'active'});log('목표 전선 공세',name(actor)+' · 목표선 '+goal.length+'점','전쟁');setTool('select');refresh();toast('목표 전선 지정 완료 · 도달하면 해당 구간 정지')};
  function smoothStroke(line,c,width,closed){if(line.length<2)return;const b=bounds(line);if(b[2]<view.lon-W/(2*view.z)||b[0]>view.lon+W/(2*view.z)||b[3]<view.lat-H/(2*view.z)||b[1]>view.lat+H/(2*view.z))return;let p=line.map(project);if(closed&&p.length>3&&dist(p[0],p[p.length-1])<.01)p.pop();if(p.length<3){strokeLine(line,c,width);return}ctx.beginPath();const corner=(a,b,t)=>{let d=dist(a,b);return lerp(b,a,Math.min(t/(d||1),.24))};if(closed){let a=corner(p[p.length-1],p[0],1.6);ctx.moveTo(...a)}else ctx.moveTo(...p[0]);for(let i=closed?0:1;i<(closed?p.length:p.length-1);i++){const a=p[(i+p.length-1)%p.length],b=p[i],d=p[(i+1)%p.length],before=corner(a,b,1.6),after=corner(d,b,1.6);ctx.lineTo(...before);ctx.quadraticCurveTo(b[0],b[1],after[0],after[1])}if(closed)ctx.closePath();else ctx.lineTo(...p[p.length-1]);ctx.strokeStyle=c;ctx.lineWidth=width;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke()}
- window.atlasVisualRouteSample=sample;window.atlasPaintCompanies=drawReserveCompanies;window.atlasWarDraw=function(){if(!S)return;if(tool==='wardeclare'&&declareTargets.size){ctx.save();for(const g of G.countries)if(declareTargets.has(S.base[g.id]))drawPoly(g.polys,'#f5d486',.42);for(const o of S.claims)if(declareTargets.has(o.owner))drawPoly(o.polys,'#f5d486',.42);ctx.restore()}if(!atlasCinematic()&&layers.labels&&layers.politics&&view.z>5&&view.z<75&&String(S.mode).startsWith('historic')){const best=new Map();for(const c of S.claims){for(const poly of c.polys){if(!poly[0]?.length)continue;const b=bounds(poly[0]),area=(b[2]-b[0])*(b[3]-b[1]);if(area>(best.get(c.owner)?.area||0))best.set(c.owner,{area,p:[(b[0]+b[2])/2,(b[1]+b[3])/2]})}}const seen=[];for(const [id,o] of [...best].sort((a,b)=>b[1].area-a[1].area)){const q=project(o.p);if(o.area*view.z*view.z<700||q[0]<0||q[0]>W||q[1]<0||q[1]>H||seen.some(p=>dist(p,q)<60)||rawControl(o.p)!==id)continue;seen.push(q);textAt(name(id),o.p,view.z>25?15:12,atlasLook().label)}}paintGameRoads();if(atlasCinematic())atlasPaintNationLabels();if(!window.atlasStaticCapture){drawGameForts();drawReserveCompanies();}if(!layers.front)return;for(const w of S.wars.filter(w=>w.active)){if(!window.atlasStaticCapture)for(const l of w.lines||[]){smoothStroke(l.boundary||l.p,atlasLook().halo,atlasCinematic()?4.4:3.5,l.closed);smoothStroke(l.boundary||l.p,l.closed?atlasLook().pocket:atlasLook().front,atlasCinematic()?2.05:1.65,l.closed);}const drawnGoals=new Set();for(const o of w.orders){const g=oGroup(o);if(!drawnGoals.has(g)&&o.status!=='reached'){drawnGoals.add(g);strokeLine(o.goal,'#554725',3,[6,4]);strokeLine(o.goal,'#fff0a4',1.5,[6,4])}const l=w.lines.find(l=>l.id===o.line);if(l){if(!window.atlasStaticCapture&&o.status!=='reached')smoothStroke(l.p.slice(o.first,o.last+1),color(o.side),2.2,false);}}}
+ window.atlasVisualRouteSample=sample;window.atlasPaintCompanies=drawReserveCompanies;window.atlasWarDraw=function(){if(!S)return;if(tool==='wardeclare'&&declareTargets.size){ctx.save();for(const g of G.countries)if(declareTargets.has(S.base[g.id]))drawPoly(g.polys,'#f5d486',.42);for(const o of S.claims)if(declareTargets.has(o.owner))drawPoly(o.polys,'#f5d486',.42);ctx.restore()}if(!atlasCinematic()&&layers.labels&&layers.politics&&view.z>5&&view.z<75&&String(S.mode).startsWith('historic')){const best=new Map();for(const c of S.claims){for(const poly of c.polys){if(!poly[0]?.length)continue;const b=bounds(poly[0]),area=(b[2]-b[0])*(b[3]-b[1]);if(area>(best.get(c.owner)?.area||0))best.set(c.owner,{area,p:[(b[0]+b[2])/2,(b[1]+b[3])/2]})}}const seen=[];for(const [id,o] of [...best].sort((a,b)=>b[1].area-a[1].area)){const q=project(o.p);if(o.area*view.z*view.z<700||q[0]<0||q[0]>W||q[1]<0||q[1]>H||seen.some(p=>dist(p,q)<60)||rawControl(o.p)!==id)continue;seen.push(q);textAt(name(id),o.p,view.z>25?15:12,atlasLook().label)}}paintGameRoads();if(atlasCinematic())atlasPaintNationLabels();if(!window.atlasStaticCapture){drawGameForts();drawReserveCompanies();}if(!layers.front)return;for(const w of S.wars.filter(w=>w.active)){if(!window.atlasStaticCapture)for(const l of w.lines||[]){smoothStroke(l.boundary||l.p,atlasLook().halo,atlasCinematic()?2.6:3.5,l.closed);smoothStroke(l.boundary||l.p,l.closed?atlasLook().pocket:atlasLook().front,atlasCinematic()?1.25:1.65,l.closed);}const drawnGoals=new Set();for(const o of w.orders){const g=oGroup(o);if(!drawnGoals.has(g)&&o.status!=='reached'){drawnGoals.add(g);strokeLine(o.goal,'#554725',3,[6,4]);strokeLine(o.goal,'#fff0a4',1.5,[6,4])}const l=w.lines.find(l=>l.id===o.line);if(l){if(!window.atlasStaticCapture&&o.status!=='reached')smoothStroke(l.p.slice(o.first,o.last+1),color(o.side),2.2,false);}}}
   if(tool==='waroffense'&&pending){const w=currentWar(),l=w?.lines.find(l=>l.id===pending.line);if(l&&pending.last!==null)strokeLine(l.p.slice(Math.min(pending.first,pending.last),Math.max(pending.first,pending.last)+1),'#fff1a4',5)}
  };
 
@@ -9385,7 +9354,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
     const r=detailRoadCanvas.getContext('2d'),dx=C.width/W,dy=C.height/H;
     r.setTransform(dx*view.z,0,0,-dy*view.z,dx*(W/2-view.lon*view.z),dy*(H/2+view.lat*view.z));
     r.lineJoin='round';r.lineCap='round';
-    const styles=atlasCinematic()?(view.z<26?[['#b8ad8e',.35,.12],['#d9c396',.55,.24],['#f2ddb7',.8,.36]]:view.z<70?[['#b9ad92',.45,.28],['#e3cfa8',.7,.48],['#f6e2bd',1.05,.68]]:[['#c2b59a',.6,.55],['#eed5a8',.9,.78],['#fff1c9',1.2,.94]]):window.atlasMapLook==='night'?[['#a3b1b6',.46,.54],['#d3bd94',.8,.8],['#f1d1a1',1.15,.9]]:[['#f0ebdb',view.z<30?.34:.59,.65],['#e7d4ac',.73,.82],['#fff0c9',1.14,.94]];
+    const styles=atlasCinematic()?(view.z<26?[['#9da7ac',.25,.035],['#a1a6ab',.4,.07],['#b1b5b5',.55,.12]]:view.z<70?[['#9ba5ab',.35,.10],['#a1acb0',.55,.22],['#c0c5c5',.78,.35]]:[['#c2b59a',.6,.55],['#eed5a8',.9,.78],['#fff1c9',1.2,.94]]):window.atlasMapLook==='night'?[['#a3b1b6',.46,.54],['#d3bd94',.8,.8],['#f1d1a1',1.15,.9]]:[['#f0ebdb',view.z<30?.34:.59,.65],['#e7d4ac',.73,.82],['#fff0c9',1.14,.94]];
     if(layers.road)for(let i=0;i<3;i++){const [color,width,alpha]=styles[i];r.globalAlpha=alpha;r.lineWidth=width/view.z;r.strokeStyle=color;for(const t of v.rows)r.stroke(t.groups[i])}
     if(layers.city){
      r.setTransform(dx,0,0,dy,0,0);r.globalAlpha=1;
@@ -9396,7 +9365,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
       if(x<0||x>W||y<0||y>H)continue;
       const cell=Math.floor(x/3)+'/'+Math.floor(y/3);if(dots.has(cell))continue;dots.add(cell);
       const size=c.rank===0?2.5:c.rank===1?1.8:c.rank===2?1.25:.85;
-      r.fillStyle=c.rank<=1?'#f5ead3':'#e5d8bc';r.strokeStyle='#35403a';r.lineWidth=.65;
+      r.fillStyle=atlasCinematic()?'#9ba1a5':c.rank<=1?'#f5ead3':'#e5d8bc';r.strokeStyle='#35403a';r.lineWidth=.65;
       r.beginPath();r.arc(x,y,size,0,Math.PI*2);r.fill();r.stroke();
      }
      if(layers.labels&&(!atlasCinematic()||view.z>=48)){
@@ -9489,7 +9458,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   visibleCompanyHits=[];if(!layers.units){window.atlasVisibleMarkerCount=0;updateFireFx([]);return}const shots=[],occupied=new Set(),groups=window.atlasVisibleFrameGroups||S.companyGroups||[],frameColors=new Map();const markerColor=id=>{if(!frameColors.has(id))frameColors.set(id,color(id));return frameColors.get(id)};ctx.save();
   // No synthetic or combined counters: a rendered marker always belongs to one entity.
   const grid=view.z<20?7:view.z<65?9:12,limit=W<700?850:1600;
-  function show(g,selected){if(g.unplaced||g.eliminated||g.surrendered||visibleCompanyHits.length>=limit)return;const visual=window.atlasUnitPosition?window.atlasUnitPosition(g):g.p;if(!visual)return;const p=project(visual),x=p[0],y=p[1];if(x<-12||x>W+12||y<-12||y>H+12)return;const travelling=g.transferPending||!!(g.transferFrame?.day===S.time&&window.atlasVisualTime!==null&&window.atlasVisualTime!==undefined&&window.atlasVisualTime<S.time-86400000+(g.transferFrame.end||1)*86400000);const spacing=travelling?Math.min(5,grid):grid,cell=(Math.floor(x/spacing)+8)+(Math.floor(y/spacing)+8)*8192+Number(travelling)*67108864;if(occupied.has(cell))return;occupied.add(cell);
+  function show(g,selected){if(atlasCinematic()&&view.z<33&&!selected&&!g.war&&!g.autoWar)return;if(g.unplaced||g.eliminated||g.surrendered||visibleCompanyHits.length>=limit)return;const visual=window.atlasUnitPosition?window.atlasUnitPosition(g):g.p;if(!visual)return;const p=project(visual),x=p[0],y=p[1];if(x<-12||x>W+12||y<-12||y>H+12)return;const travelling=g.transferPending||!!(g.transferFrame?.day===S.time&&window.atlasVisualTime!==null&&window.atlasVisualTime!==undefined&&window.atlasVisualTime<S.time-86400000+(g.transferFrame.end||1)*86400000);const spacing=travelling?Math.min(5,grid):grid,cell=(Math.floor(x/spacing)+8)+(Math.floor(y/spacing)+8)*8192+Number(travelling)*67108864;if(occupied.has(cell))return;occupied.add(cell);
    const cap=personnelSize[g.type]||1;if(travelling&&!selected){ctx.fillStyle=markerColor(g.owner);ctx.strokeStyle='#3a423e';ctx.lineWidth=.65;ctx.fillRect(x-3,y-2,6,4);ctx.strokeRect(x-3,y-2,6,4)}else unitIcon(x,y,g.type,markerColor(g.owner),selected,(g.active??cap)/cap);if(g.supplyConnected===false){ctx.fillStyle=(g.supply??1)<.35?'#b34f42':'#e2bc72';ctx.fillRect(x+5,y-5,2,2)}if(g.fireDay===S.time&&(g.role||branchRole[g.type])==='fire'){ctx.strokeStyle='#ffd58d';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.stroke();ctx.fillStyle='#ffe2a6';ctx.fillRect(x-1,y-1,2,2);if(shots.length<60){const angle=(transitHash(g.id)%16)*Math.PI/8;shots.push({x,y,dx:Math.cos(angle),dy:Math.sin(angle),seed:transitHash(g.id)%31})}}visibleCompanyHits.push({id:g.id,owner:g.owner,x,y});
   }
   // Show the assigned rear defense rows as dashed game-map links.
@@ -9608,7 +9577,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  }
  function finish(paint=true){idleClockToken++;if(!current){window.atlasVisualTime=null;atlasPaintGameClock(S.time);return}current=null;serial++;window.atlasUnitPosition=null;window.atlasArrivalDisplay=null;window.atlasVisualTime=null;atlasPaintGameClock(S.time);if(paint&&atlasLowMemory()){for(const c of [oldGround,newGround,overlay]){c.width=1;c.height=1}}if(paint)draw()}
  function linePathFast(line,closed){if(!line.length)return;ctx.beginPath();ctx.moveTo(...line[0]);for(let i=1;i<line.length;i++)ctx.lineTo(...line[i]);if(closed)ctx.closePath()}
- function lineFast(line,closed,alpha=1){if(line.length<2||alpha<=0)return;ctx.globalAlpha=alpha;linePathFast(line,closed);ctx.strokeStyle=atlasLook().halo;ctx.lineWidth=atlasCinematic()?4.4:3.5;ctx.stroke();ctx.strokeStyle=closed?atlasLook().pocket:atlasLook().front;ctx.lineWidth=atlasCinematic()?2.05:1.65;ctx.stroke();ctx.globalAlpha=1}
+ function lineFast(line,closed,alpha=1){if(line.length<2||alpha<=0)return;ctx.globalAlpha=alpha;linePathFast(line,closed);ctx.strokeStyle=atlasLook().halo;ctx.lineWidth=atlasCinematic()?2.6:3.5;ctx.stroke();ctx.strokeStyle=closed?atlasLook().pocket:atlasLook().front;ctx.lineWidth=atlasCinematic()?1.25:1.65;ctx.stroke();ctx.globalAlpha=1}
  function visible(points){let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;for(const p of points){minX=Math.min(minX,p[0]);maxX=Math.max(maxX,p[0]);minY=Math.min(minY,p[1]);maxY=Math.max(maxY,p[1])}return minX<W+15&&maxX>-15&&minY<H+15&&maxY>-15}
  // A single playback clock drives actual game-entity arrival markers and counters.
  function arrivalHour(id){let h=2166136261;for(const c of id)h=Math.imul(h^c.charCodeAt(0),16777619);return 1+(h>>>0)%24}
@@ -9661,6 +9630,12 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   for(const m of a.moves)for(let i=0;i<m.from.length;i++){m.mid[i][0]=m.from[i][0]+(m.to[i][0]-m.from[i][0])*t;m.mid[i][1]=m.from[i][1]+(m.to[i][1]-m.from[i][1])*t}const main=ctx;atlasScreenTransform();ctx.save();ctx.lineJoin='round';ctx.lineCap='round';if(t<1)ctx.drawImage(oldGround,0,0,W,H);
   // One continuous contour for a moving map edge. No marker brushes or global double exposure.
   if(t>=1){ctx.drawImage(newGround,0,0,W,H)}
+  else if(t>0&&a.brushes?.length&&layers.occupation){
+   if(layers.front)for(const l of a.oldLines)lineFast(l.p,l.closed);
+   ctx.save();ctx.beginPath();
+   for(const b of a.brushes){const ring=atlasBrushRing(b.from,b.to,b.r,b.depth,t);if(!ring.length)continue;const p=ring.map(project);if(!visible(p))continue;ctx.moveTo(...p[0]);for(let i=1;i<p.length;i++)ctx.lineTo(...p[i]);ctx.closePath()}
+   ctx.clip('nonzero');ctx.drawImage(newGround,0,0,W,H);if(layers.front)for(const l of a.final)lineFast(l.p,l.closed);ctx.restore()
+  }
   else if(t>0&&a.moves.length&&layers.occupation){
    ctx.save();ctx.beginPath();
    for(const m of a.moves){const p=m.from,q=m.mid;
@@ -9676,20 +9651,20 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
    ctx.clip('nonzero');ctx.drawImage(newGround,0,0,W,H);ctx.restore()
   }
   ctx.drawImage(overlay,0,0,W,H);
-  if(layers.front){if(t>=1){for(const l of a.final)lineFast(l.p,l.closed)}else{for(const l of a.still)lineFast(l.p,l.closed);for(const m of a.moves)lineFast(m.mid,m.closed)}}
+  if(layers.front){if(t>=1){for(const l of a.final)lineFast(l.p,l.closed)}else if(!a.brushes?.length||!layers.occupation||t===0){for(const l of a.still)lineFast(l.p,l.closed);for(const m of a.moves)lineFast(m.mid,m.closed)}}
   const hour=Math.min(24,Math.floor(t*24+1e-8));window.atlasVisualTime=a.oldTime+(S.time-a.oldTime)*t;atlasPaintGameClock(window.atlasVisualTime);
   window.atlasArrivalDisplay=(id,side)=>counterAt(a.arrivals.bins.get(id+'/'+side),t);
   window.atlasUnitPosition=g=>visualUnit(a,g,t);window.atlasVisibleFrameGroups=a.visibleGroups;try{window.atlasPaintCompanies?.()}finally{window.atlasVisibleFrameGroups=null;window.atlasUnitPosition=null;ctx.restore();ctx=main}
  }
  function prepare(){finish(false);if(window.atlasNavigating||fingers.size||tool!=='select'||!W||!H)return null;const viewKey=[C.width,C.height,W,H,view.lon,view.lat,view.z].join('/');if(mapBaseKey.startsWith(viewKey+'/')&&mapBaseState===S&&mapBaseGeo===G.countries&&mapBaseClaims===S.claims&&(!layers.occupation||!S.occ.length||mapOccRef===S.occ&&mapOccCount===S.occ.length&&mapOccKey.startsWith(viewKey+'/')))copyGround(oldGround);else capture(oldGround,false);return {preparedAt:performance.now(),camera:camera(),world:S,oldTime:S.time,wars:S.wars||[],unitStates:new Map((S.companyGroups||[]).map(g=>[g.id,{p:g.p.slice(),home:g.home,autoWar:g.autoWar,war:g.war,line:g.line,transferPending:g.transferPending,unplaced:g.unplaced,eliminated:g.eliminated,surrendered:g.surrendered,active:g.active}]))}}
- function begin(old,m,duration,startedAt=performance.now()){idleClockToken++;if(!old||old.camera!==camera()||fingers.size||tool!=='select'){draw();playIdleClock(Math.max(16,duration-(performance.now()-startedAt)));return}const motion=m.motion||[],moved=new Set(motion.map(x=>x.war+'/'+x.id));const moves=motion.map(x=>{const from=x.from.map(project),to=x.to.map(project);return{from,to,worldFrom:x.from,worldTo:x.to,closed:x.closed,mid:from.map(v=>v.slice())}}).filter(x=>x.from.length===x.to.length&&x.worldFrom.every((p,i)=>dist(p,x.worldTo[i])<=.034)&& (visible(x.from)||visible(x.to)));const lines=ws=>ws.filter(w=>w.active).flatMap(w=>(w.lines||[]).map(l=>({id:w.id+'/'+l.id,p:(l.boundary||l.p).map(project),closed:l.closed}))).filter(l=>visible(l.p));for(const move of moves){const p=move.from,q=move.to,w=move.worldFrom,v=move.worldTo;move.validSegments=[];for(let j=1;j<p.length;j++){if(dist(w[j-1],w[j])>.095||dist(v[j-1],v[j])>.095||dist(w[j-1],v[j-1])>.034||dist(w[j],v[j])>.034)continue;if(![p[j-1],p[j],q[j-1],q[j]].every(x=>x.every(Number.isFinite)))continue;move.validSegments.push(j)}}const final=lines(S.wars||[]),still=lines(old.wars).filter(l=>!moved.has(l.id));const unitChange=(S.companyGroups||[]).some(g=>!old.unitStates.has(g.id)||dist(old.unitStates.get(g.id).p,g.p)>1e-8||arrived(old.unitStates.get(g.id))!==arrived(g));if(!m.occDelta&&!moves.length&&!unitChange){draw();playIdleClock(Math.max(16,duration-(performance.now()-startedAt)));return}
-  capture(newGround,true);const arrivals=buildArrivalTimeline(old.unitStates,S.companyGroups||[]);const visibleGroups=(S.companyGroups||[]).filter(g=>atlasFrameCandidate(g,old.unitStates.get(g.id),project,W,H));const a={...old,moves,still,final,arrivals,visibleGroups,start:startedAt,duration:Math.max(16,duration)};current=a;const id=++serial;drawFrame(a,clamp((performance.now()-startedAt)/a.duration,0,1));function loop(now){if(serial!==id||current!==a)return;const t=clamp((now-a.start)/a.duration,0,1);if(t>=1){drawFrame(a,1);finish(false);if(!speed)draw();return}if(!a.lastFrame||now-a.lastFrame>=((window.atlasQuality!=='sharp'&&atlasLowMemory()&&(window.atlasFrameStats?.cost||0)>14)?30:15)){const started=performance.now(),gap=a.lastFrame?now-a.lastFrame:null;a.lastFrame=now;drawFrame(a,t);const elapsed=performance.now()-started;window.atlasFrameStats={cost:window.atlasFrameStats?window.atlasFrameStats.cost*.85+elapsed*.15:elapsed,gap:gap?(window.atlasFrameStats?.gap?window.atlasFrameStats.gap*.85+gap*.15:gap):window.atlasFrameStats?.gap,at:now}}if(current===a)requestAnimationFrame(loop)}requestAnimationFrame(loop)
+ function begin(old,m,duration,startedAt=performance.now()){idleClockToken++;if(!old||old.camera!==camera()||fingers.size||tool!=='select'){draw();playIdleClock(Math.max(16,duration-(performance.now()-startedAt)));return}const motion=m.motion||[],brushes=motion.filter(x=>x.brush&&x.from?.length===2&&x.to?.length===2),lineMotion=motion.filter(x=>!x.brush),moved=new Set(lineMotion.map(x=>x.war+'/'+x.id));const moves=lineMotion.map(x=>{const from=x.from.map(project),to=x.to.map(project);return{from,to,worldFrom:x.from,worldTo:x.to,closed:x.closed,mid:from.map(v=>v.slice())}}).filter(x=>x.from.length===x.to.length&&x.worldFrom.every((p,i)=>dist(p,x.worldTo[i])<=.034)&& (visible(x.from)||visible(x.to)));const lines=ws=>ws.filter(w=>w.active).flatMap(w=>(w.lines||[]).map(l=>({id:w.id+'/'+l.id,p:(l.boundary||l.p).map(project),closed:l.closed}))).filter(l=>visible(l.p));for(const move of moves){const p=move.from,q=move.to,w=move.worldFrom,v=move.worldTo;move.validSegments=[];for(let j=1;j<p.length;j++){if(dist(w[j-1],w[j])>.095||dist(v[j-1],v[j])>.095||dist(w[j-1],v[j-1])>.034||dist(w[j],v[j])>.034)continue;if(![p[j-1],p[j],q[j-1],q[j]].every(x=>x.every(Number.isFinite)))continue;move.validSegments.push(j)}}const final=lines(S.wars||[]),still=lines(old.wars).filter(l=>!moved.has(l.id)),oldLines=lines(old.wars);const unitChange=(S.companyGroups||[]).some(g=>!old.unitStates.has(g.id)||dist(old.unitStates.get(g.id).p,g.p)>1e-8||arrived(old.unitStates.get(g.id))!==arrived(g));if(!m.occDelta&&!moves.length&&!brushes.length&&!unitChange){draw();playIdleClock(Math.max(16,duration-(performance.now()-startedAt)));return}
+  capture(newGround,true);const arrivals=buildArrivalTimeline(old.unitStates,S.companyGroups||[]);const visibleGroups=(S.companyGroups||[]).filter(g=>atlasFrameCandidate(g,old.unitStates.get(g.id),project,W,H));const a={...old,moves,brushes,oldLines,still,final,arrivals,visibleGroups,start:startedAt,duration:Math.max(16,duration)};current=a;const id=++serial;drawFrame(a,clamp((performance.now()-startedAt)/a.duration,0,1));function loop(now){if(serial!==id||current!==a)return;const t=clamp((now-a.start)/a.duration,0,1);if(t>=1){drawFrame(a,1);finish(false);if(!speed)draw();return}if(!a.lastFrame||now-a.lastFrame>=((window.atlasQuality!=='sharp'&&atlasLowMemory()&&(window.atlasFrameStats?.cost||0)>14)?30:15)){const started=performance.now(),gap=a.lastFrame?now-a.lastFrame:null;a.lastFrame=now;drawFrame(a,t);const elapsed=performance.now()-started;window.atlasFrameStats={cost:window.atlasFrameStats?window.atlasFrameStats.cost*.85+elapsed*.15:elapsed,gap:gap?(window.atlasFrameStats?.gap?window.atlasFrameStats.gap*.85+gap*.15:gap):window.atlasFrameStats?.gap,at:now}}if(current===a)requestAnimationFrame(loop)}requestAnimationFrame(loop)
  }
  window.atlasAnimation={prepare,begin,finish,complete:()=>{if(current){drawFrame(current,1);finish(false)}},active:()=>!!current};
  // A real UI/viewport redraw takes precedence over playback; automatic frame rendering does not call draw().
  const ordinary=draw;draw=function(){if(current){if(current.camera===camera()&&current.world===S&&tool==='select'&&!fingers.size&&!window.atlasNavigating)return;finish(false)}ordinary()};
 })();
-;(()=>{const build='6.22.3';window.atlasEngineBuild=build;window.atlasBuild='6.24.0';const brand=document.querySelector('.brand small');if(brand)brand.textContent='WORLD HISTORY SANDBOX / '+window.atlasBuild;if(typeof Worker!=='function'){const badge=document.createElement('span');badge.id='worker-status';badge.textContent='호환 계산 모드';document.querySelector('.footer')?.append(badge);return}const syncTick=tick,oldSnapshot=snapshot;let worker=null,ready=false,epoch=0,workerEpoch=-1,sequence=0,inFlight=null,geo=null,world=null,disabled=false,manual=false,lastPanel=0,queuedResult=null,averageMs=0;
+;(()=>{const build='6.25.0';window.atlasEngineBuild=build;window.atlasBuild='6.25.0';const brand=document.querySelector('.brand small');if(brand)brand.textContent='WORLD HISTORY SANDBOX / '+window.atlasBuild;if(typeof Worker!=='function'){const badge=document.createElement('span');badge.id='worker-status';badge.textContent='호환 계산 모드';document.querySelector('.footer')?.append(badge);return}const syncTick=tick,oldSnapshot=snapshot;let worker=null,ready=false,epoch=0,workerEpoch=-1,sequence=0,inFlight=null,geo=null,world=null,disabled=false,manual=false,lastPanel=0,queuedResult=null,averageMs=0;
 const status=document.createElement('span');status.id='worker-status';status.textContent='계산 엔진 연결 중';document.querySelector('.footer')?.append(status);
 function invalidate(){epoch++;workerEpoch=-1;window.atlasAnimation?.finish();}
 snapshot=function(){invalidate();oldSnapshot()};
