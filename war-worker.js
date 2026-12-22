@@ -8472,10 +8472,10 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count)),size=.22,bins=new Map();let offset=0;
   for(let i=1;i<line.length;i++){
    const a=line[i-1],b=line[i],length=dist(a,b);if(length<1e-10)continue;
-   const e={a,b,offset,length};offset+=length;
+   const dx=b[0]-a[0],dy=b[1]-a[1],e={x:a[0],y:a[1],dx,dy,inv:1/(dx*dx+dy*dy),offset,length};offset+=length;
    for(let x=Math.floor((Math.min(a[0],b[0])-.24)/size);x<=Math.floor((Math.max(a[0],b[0])+.24)/size);x++)for(let y=Math.floor((Math.min(a[1],b[1])-.24)/size);y<=Math.floor((Math.max(a[1],b[1])+.24)/size);y++){const k=x+','+y;let row=bins.get(k);if(!row)bins.set(k,row=[]);row.push(e)}
   }
-  const locate=p=>{let best=null,bd=.24;for(const e of bins.get(Math.floor(p[0]/size)+','+Math.floor(p[1]/size))||[]){const q=projection(p,e.a,e.b);if(q.d<bd){bd=q.d;best={d:q.d,t:clamp((e.offset+e.length*q.t)/len,0,1)}}}return best};
+  const locate=p=>{let best=null,bd=.24*.24,station=0;for(const e of bins.get(Math.floor(p[0]/size)+','+Math.floor(p[1]/size))||[]){const px=p[0]-e.x,py=p[1]-e.y,t=Math.max(0,Math.min(1,(px*e.dx+py*e.dy)*e.inv)),dx=px-e.dx*t,dy=py-e.dy*t,d=dx*dx+dy*dy;if(d<bd){bd=d;station=e.offset+e.length*t;best=e}}return best?{d:Math.sqrt(bd),t:Math.max(0,Math.min(1,station/len))}:null};
   const slot=i=>closed?(i%count+count)%count:clamp(i,0,count-1);
   const layout={len,count,closed,spacing,centers,locate,slot};atlasSectorGeometry.set(line,layout);return layout
  }
@@ -8522,20 +8522,21 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
    const role=g.role||branchRole[g.type]||'line',support=role==='guard'||role==='reserve'||role==='fire';
    const hit=locate(g.p);if(!hit||hit.d>(support?.22:.115))continue;
    const x=clamp(hit.t,0,1)*count-.5,primary=slot(Math.round(x));members.set(g,primary);
-   const lo=Math.floor(x),r=x-lo,weights=new Map([[primary,.72]]);
-   for(const [k,v] of [[slot(lo),.28*(1-r)],[slot(lo+1),.28*r]])weights.set(k,(weights.get(k)||0)+v);
-   const supply=clamp(g.supply??1,0,1),strength=clamp(active/personnelSize[g.type],0,1)*(.35+.65*supply)*clamp(1-hit.d/(support?.44:.25),.45,1);
-   for(const [i,weight] of weights){
-    const c=cells[i][g.owner],value=strength*weight,base=value*branchProfile[g.type].power*(w.power?.[g.owner]??100)/300;
+   const lo=Math.floor(x),r=x-lo,first=slot(lo),second=slot(lo+1),weights=first===second?1:.28*(1-r)+(primary===first?.72:0);
+   const supply=clamp(g.supply??1,0,1),strength=clamp(active/personnelSize[g.type],0,1)*(.35+.65*supply)*clamp(1-hit.d/(support?.44:.25),.45,1),power=branchProfile[g.type].power*(w.power?.[g.owner]??100)/300;
+   const add=(i,weight)=>{
+    if(weight<=0)return;const c=cells[i][g.owner],value=strength*weight,base=value*power;
     c.weight+=value;c.supply+=value*supply;
     if(role==='guard'||role==='reserve'){c.guard+=base;if(g.type==='td'||g.type==='at')c.anti+=value}
     else if(role==='fire'){if(g.fireDay===S.time)c.fire+=base}
     else c.forces[g.type]+=value;
-   }
+   };
+   add(first,weights);if(first!==second)add(second,1-weights);
   }
+  const measures=(side,f)=>{let power=0,front=0,mob=0;for(const [k] of forceTypes){const n=f[k]||0,profile=branchProfile[k];power+=n*profile.power;if(profile.front){front+=n;mob+=n*profile.mob}}return{power:power*(w.power?.[side]??100)/300,front,mob:front?mob/front:1}};
   const pocket=gamePocketSide(w,l),values=cells.map((row,i)=>{
    const a=row[w.a],b=row[w.b],fa=a.forces,fb=b.forces,p=centers[i],terrain=gameTerrain(p),cityKey=terrain.city?.id;
-   return {a:forcePower(w,w.a,fa),b:forcePower(w,w.b,fb),guardA:a.guard,guardB:b.guard,fireA:a.fire,fireB:b.fire,scoutA:fa.recon,scoutB:fb.recon,antiA:a.anti,antiB:b.anti,armorA:fa.lt+fa.armor+fa.ht,armorB:fb.lt+fb.armor+fb.ht,terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:pocket===w.a?1:pocket===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(fa),frontB:frontlineCount(fb),mobA:mobility(fa),mobB:mobility(fb),specialA:fa.mountain/Math.max(.01,frontlineCount(fa)),specialB:fb.mountain/Math.max(.01,frontlineCount(fb)),supplyA:a.weight?a.supply/a.weight:1,supplyB:b.weight?b.supply/b.weight:1,p}
+   const ma=measures(w.a,fa),mb=measures(w.b,fb);return {a:ma.power,b:mb.power,guardA:a.guard,guardB:b.guard,fireA:a.fire,fireB:b.fire,scoutA:fa.recon,scoutB:fb.recon,antiA:a.anti,antiB:b.anti,armorA:fa.lt+fa.armor+fa.ht,armorB:fb.lt+fb.armor+fb.ht,terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:pocket===w.a?1:pocket===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:ma.front,frontB:mb.front,mobA:ma.mob,mobB:mb.mob,specialA:fa.mountain/Math.max(.01,ma.front),specialB:fb.mountain/Math.max(.01,mb.front),supplyA:a.weight?a.supply/a.weight:1,supplyB:b.weight?b.supply/b.weight:1,p}
   });
   const flags=atlasAutoFlags(w),decisions=values.map(v=>sectorDecision(v,...flags)),idx=t=>slot(Math.round(clamp(t,0,1)*count-.5));return {count,len,closed,values,members,centers,decisions,at:t=>values[idx(t)],decisionAt:t=>decisions[idx(t)]}
  }
@@ -8726,4 +8727,4 @@ const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex:daily.index,models:d
  }
 
 let epoch=-1,turnMotion=[],phaseMetrics={};function timedPhase(k,fn){const t=performance.now();try{return fn()}finally{phaseMetrics[k]=(phaseMetrics[k]||0)+performance.now()-t}}
-self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready',build:'6.27.1'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,nationalReserves:S.nationalReserves,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
+self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready',build:'6.27.2'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,nationalReserves:S.nationalReserves,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
