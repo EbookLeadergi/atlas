@@ -8531,7 +8531,7 @@ return (function wrapper(L){
     const component=(!g||!g.frontAnchor)&&!g?.atlasCoverageJob&&i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
     if(component){l=component;t=(.19+kidx*.37)%1}
     let p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
-    const duty=gameCompanyRole(k,i),withdrawing=w.stance?.[side]==='withdraw',baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
+    const duty=gameCompanyRole(k,i),withdrawing=(g?.supply??1)<.25,baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
     // Existing formations keep their own local anchor. They do not re-sort along the entire front every day.
     if(g&&(!g.transferPending||g.frontAnchor)&&(!g.unplaced||g.deployAnchor)){
      const trapped=g.isolated&&byLine.get(g.pocketLine);
@@ -8578,7 +8578,7 @@ function atlasReserveBank(w,side){
  S.nationalReserves??={};
  let bank=S.nationalReserves[side];
  if(bank&&Number.isFinite(bank.available))return bank;
- const f=w.mobilization?.targets?.[side]||w.forces?.[side]||emptyForce();
+ const f=armyPreset(nationalArmyCount(side));
  const active=forceTypes.reduce((n,[k])=>n+(f[k]||0)*personnelSize[k],0);
  const ratio=clamp(Number(w.mobilization?.reserveRatio?.[side])||2,1,6);
  const initial=Math.round(active*ratio);
@@ -8639,25 +8639,22 @@ function personnelSync(w,side){
  }
 
  // Only companies in opposed front sectors take daily battle casualties.
-function atlasBattleCasualties(w,lines){
- const byLine=new Map();
+function atlasBattleCasualties(w,lines,daily){
+ const byLine=daily?.index||new Map();
+ if(!daily){
  for(const g of S.companyGroups){
   if(g.war!==w.id||!g.line||g.unplaced||g.transferPending||g.eliminated||g.surrendered||!(g.active>0))continue;
   if(!byLine.has(g.line))byLine.set(g.line,[]);
   byLine.get(g.line).push(g);
- }
+ }}
  for(const l of lines){
   const roster=byLine.get(l.id);if(!roster?.length)continue;
-  const model=sectorModel(w,l,byLine);
-  const centers=Array.from({length:model.count},(_,i)=>sample(l.p,(i+.5)/model.count));
+  const model=daily?.models.get(l.id)||sectorModel(w,l,byLine);
   for(const g of roster){
-   const r=w.personnel?.[g.owner]?.[g.type];if(!r)continue;
-   let idx=0,best=Infinity;
-   for(let i=0;i<centers.length;i++){const d=(g.p[0]-centers[i][0])**2+(g.p[1]-centers[i][1])**2;if(d<best){best=d;idx=i}}
-   if(best>.04)continue;
-   const v=model.values[idx],mine=g.owner===w.a?v.a:v.b,enemy=g.owner===w.a?v.b:v.a;
-   if(enemy<.045||mine+enemy<.1)continue;
-   const attacking=sectorDecision(v,w.auto[w.a],w.auto[w.b]).sign===(g.owner===w.a?1:-1);
+   const r=w.personnel?.[g.owner]?.[g.type],idx=model.members.get(g);if(!r||idx==null||g.eliminated||g.surrendered||!(g.active>0))continue;
+   const v=model.values[idx],A=g.owner===w.a,mine=A?v.a+v.guardA:v.b+v.guardB,enemy=A?v.b+v.guardB:v.a+v.guardA;
+   if(enemy<.012||mine+enemy<.035)continue;
+   const attacking=model.decisions[idx].sign===(A?1:-1);
    const role=g.role||branchRole[g.type]||'line',t=v.terrain||{};
    const exposure=role==='fire'?.23:role==='reserve'?.42:role==='guard'?.58:role==='screen'?.8:1;
    let rate=(.0011+.0019*clamp(enemy/Math.max(.08,mine),.18,3.2))*(attacking?1.22:.84)*exposure*(branchProfile[g.type]?.loss||1);
@@ -8676,7 +8673,7 @@ function atlasBattleCasualties(w,lines){
   }
  }
 }
-function personnelDay(w,lines){
+function personnelDay(w,lines,daily){
  for(const side of [w.a,w.b]){
   const rows=personnelSync(w,side),bank=atlasReserveBank(w,side);
   for(const [k] of forceTypes){
@@ -8687,7 +8684,7 @@ function personnelDay(w,lines){
    r.active+=arrivals;r.replaced+=arrivals;r.dailyReplaced=arrivals;
   }
  }
- atlasBattleCasualties(w,lines)
+ atlasBattleCasualties(w,lines,daily)
 }
 function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return f;const r={};for(const [k] of forceTypes){const p=rows[k];r[k]=(f[k]||0)*(p?.cap?p.active/p.cap:0)}return r}
 
@@ -8718,7 +8715,7 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
  // Seed small, fictional peacetime formations once per scenario country.
  function seedGameStandingArmy(){
   S.standingSeeded??={};S.standingStock??={};S.standingPlaces??={};S.standingStockVersion??={};
-  const todo=S.countries.filter(c=>!S.standingSeeded[c.id]||S.standingStockVersion[c.id]!==3);if(!todo.length)return;
+  const todo=S.countries.filter(c=>!S.standingSeeded[c.id]||S.standingStockVersion[c.id]!==atlasArmyVersion());if(!todo.length)return;
   const cities=new Map();for(const c of S.cities||[]){const owner=rawControl(c.p);if(!owner)continue;let row=cities.get(owner);if(!row)cities.set(owner,row=[]);row.push(c.p)}
   const migrated=[];for(const c of todo){
    const id=c.id,places=[],seen=new Set();
@@ -8727,7 +8724,7 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
    const regions=G.countries.filter(g=>S.base[g.id]===id);
    for(const g of regions){if(g.center)add(g.center,'가상 기지');const poly=g.polys?.[0]?.[0];if(poly?.length&&g.center)for(let j=0;j<6;j++){const p=poly[Math.floor(j*(poly.length-1)/6)];add(lerp(p,g.center,.28),'국경 지역 주둔')}}
    for(const claim of S.claims.filter(o=>o.owner===id)){const ring=claim.polys?.[0]?.[0];if(!ring?.length)continue;const b=bounds(ring),mid=[(b[0]+b[2])/2,(b[1]+b[3])/2];add(mid,'가상 기지');for(let j=0;j<4;j++)add(lerp(ring[Math.floor(j*(ring.length-1)/4)],mid,.3),'국경 지역 주둔')}
-   if(!places.length){S.standingSeeded[id]=1;S.standingStockVersion[id]=3;S.standingStock[id]=emptyForce();continue}
+   if(!places.length){S.standingSeeded[id]=1;S.standingStockVersion[id]=atlasArmyVersion();S.standingStock[id]=emptyForce();continue}
    S.standingPlaces[id]=places.map(v=>v.p);const wasSeeded=!!S.standingSeeded[id];
    const existing=S.companyGroups.filter(g=>g.owner===id&&!g.eliminated).length;
    const n=wasSeeded?0:Math.max(0,clamp(Math.round(Math.sqrt(nationalArmyCount(id))*1.5),8,72)-existing),counts=armyPreset(n);let seq=0;
@@ -8737,11 +8734,10 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
    }
    const nominal=armyPreset(nationalArmyCount(id)),accounted=emptyForce();
    for(const g of S.companyGroups)if(g.owner===id&&accounted[g.type]!==undefined)accounted[g.type]+=g.count||1;
-   const oldStock=S.standingStock[id]||emptyForce();
-   S.standingStock[id]=Object.fromEntries(forceTypes.map(([k])=>[k,Math.max(oldStock[k]||0,nominal[k]-accounted[k],0)]));
-   S.standingSeeded[id]=1;S.standingStockVersion[id]=3;if(wasSeeded)migrated.push(id);
+   S.standingStock[id]=Object.fromEntries(forceTypes.map(([k])=>[k,Math.max(nominal[k]-accounted[k],0)]));
+   S.standingSeeded[id]=1;S.standingStockVersion[id]=atlasArmyVersion();if(wasSeeded)migrated.push(id);
   }
-  for(const id of migrated)if(S.wars.some(w=>w.active&&w.rosterLimited&&countriesOf(w).includes(id)))rebalanceGameNation(id,true)
+  // Active deployed formations are preserved on upgrade; the player may explicitly reapply the national preset.
  }
  function rebalanceGameNation(id,repair=false){
   const wars=S.wars.filter(w=>w.active&&pair(w,id,w.a===id?w.b:w.a));
@@ -8759,20 +8755,69 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   for(const w of wars)for(const [k] of forceTypes){const row=S.companyGroups.filter(g=>g.autoWar===w.id&&g.owner===id&&g.type===k),n=w.forces[id][k]||0;for(let i=n;i<row.length;i++)if(!row[i].eliminated)releaseGameCompany(row[i])}
   for(const w of wars){syncAutoCompanies(w,false);for(const side of [w.a,w.b])personnelSync(w,side)}
  }
+ // Published conventional-power order (GFP 2026). These are rankings, not actual unit inventories.
+ const atlasModernRank=Object.fromEntries('USA RUS CHN IND KOR FRA JPN GBR TUR ITA BRA DEU IDN PAK ISR IRN AUS ESP EGY UKR POL TWN VNM THA SAU SWE DZA CAN SGP GRC PRK ARG NGA NLD MMR MEX BGD PRT NOR ZAF PHL MYS COL IRQ DNK CHE ETH FIN CHL PER VEN ROU UZB ARE CZE MAR HUN KAZ AGO AZE BEL BGR SRB COD CUB SDN AUT LKA SVK BLR QAT ECU HRV JOR BHR KWT ALB TKM TUN LBY PRY BOL KHM KEN TCD OMN SYR LTU TZA NZL SVN MOZ MNG IRL GEO GTM URY YEM CMR TJK ARM LVA HND MLI ZWE EST UGA CIV KGZ LUX ZMB GHA SSD MKD DOM NIC COG LBN ERI NER AFG NAM MRT NPL LAO SEN BFA MNE SLV BWA MDG GAB BIH ISL PAN MDA SOM BEN XKX SLE LBR SUR CAF BLZ BTN'.split(' ').map((k,i)=>[k,i+1]));
+ // Historical COW NMC v5.0: rank by annual Composite Index of National Capability, with personnel estimates in thousands.
+ const atlasHistoricalRank={"1816":{"UKG":[1,255],"RUS":[2,800],"FRN":[3,132],"AUH":[4,222],"TUR":[5,121],"GMY":[6,130],"SPN":[7,125],"NTH":[8,26],"USA":[9,17],"SIC":[10,27],"SWD":[11,0],"POR":[12,22],"PAP":[13,2],"BAV":[14,0],"ITA":[15,19],"DEN":[16,32],"SAX":[17,13],"WRT":[18,6],"BAD":[19,10],"TUS":[20,4],"SWZ":[21,0],"HSE":[22,9],"HSG":[23,8]},"1878":{"UKG":[1,261],"CHN":[2,1000],"RUS":[3,1213],"USA":[4,36],"FRN":[5,543],"GMY":[6,429],"AUH":[7,278],"ITA":[8,203],"TUR":[9,336],"SPN":[10,150],"JPN":[11,43],"BEL":[12,46],"SWD":[13,86],"NTH":[14,40],"BRA":[15,22],"EGY":[16,21],"MEX":[17,22],"POR":[18,40],"IRN":[19,30],"ROM":[20,16],"ARG":[21,10],"DEN":[22,11],"CHL":[23,5],"GRC":[24,13],"MOR":[25,9],"SWZ":[26,0],"PER":[27,5],"TUN":[28,4],"VEN":[29,12],"COL":[30,3],"YUG":[31,7],"ECU":[32,5],"BOL":[33,3],"HAI":[34,7],"GUA":[35,3],"SAL":[36,1],"PAR":[37,2]},"1880":{"UKG":[1,248],"CHN":[2,1000],"USA":[3,38],"FRN":[4,544],"GMY":[5,430],"RUS":[6,909],"AUH":[7,273],"ITA":[8,167],"SPN":[9,159],"JPN":[10,45],"BEL":[11,46],"TUR":[12,151],"SWD":[13,92],"NTH":[14,41],"BRA":[15,20],"MEX":[16,25],"POR":[17,32],"EGY":[18,15],"IRN":[19,30],"ROM":[20,21],"ARG":[21,9],"DEN":[22,6],"CHL":[23,5],"GRC":[24,10],"MOR":[25,9],"SWZ":[26,0],"PER":[27,7],"TUN":[28,5],"VEN":[29,12],"YUG":[30,7],"COL":[31,2],"BOL":[32,3],"HAI":[33,7],"ECU":[34,1],"GUA":[35,3],"SAL":[36,1],"PAR":[37,1]},"1900":{"USA":[1,126],"UKG":[2,487],"GMY":[3,624],"CHN":[4,1000],"RUS":[5,1142],"FRN":[6,621],"AUH":[7,308],"JPN":[8,182],"ITA":[9,262],"TUR":[10,273],"SPN":[11,111],"BEL":[12,51],"BRA":[13,21],"SWD":[14,75],"NTH":[15,31],"ETH":[16,150],"MEX":[17,33],"ARG":[18,18],"ROM":[19,63],"IRN":[20,25],"POR":[21,36],"CHL":[22,21],"THI":[23,10],"DEN":[24,11],"KOR":[25,5],"SWZ":[26,0],"GRC":[27,25],"MOR":[28,10],"YUG":[29,22],"COL":[30,1],"URU":[31,3],"PER":[32,3],"VEN":[33,4],"HAI":[34,7],"GUA":[35,7],"BOL":[36,3],"ECU":[37,3],"SAL":[38,4],"PAR":[39,2],"NIC":[40,2],"DOM":[41,1],"HON":[42,1]},"1914":{"USA":[1,166],"GMY":[2,862],"UKG":[3,532],"RUS":[4,1321],"CHN":[5,460],"FRN":[6,789],"AUH":[7,839],"JPN":[8,300],"ITA":[9,344],"SPN":[10,162],"TUR":[11,249],"BEL":[12,115],"BRA":[13,25],"ETH":[14,250],"NTH":[15,41],"ROM":[16,145],"SWD":[17,0],"ARG":[18,30],"MEX":[19,30],"IRN":[20,59],"THI":[21,32],"POR":[22,36],"CHL":[23,27],"BUL":[24,52],"GRC":[25,29],"DEN":[26,15],"SWZ":[27,0],"YUG":[28,41],"NOR":[29,5],"CUB":[30,13],"COL":[31,6],"URU":[32,10],"PER":[33,7],"VEN":[34,10],"HAI":[35,6],"ECU":[36,8],"BOL":[37,5],"GUA":[38,7],"SAL":[39,3],"NIC":[40,4],"PAR":[41,3],"PAN":[42,0],"ALB":[43,2],"DOM":[44,1],"HON":[45,2]},"1920":{"USA":[1,343],"UKG":[2,596],"CHN":[3,1442],"RUS":[4,3050],"GMY":[5,114],"FRN":[6,1457],"JPN":[7,306],"ITA":[8,840],"POL":[9,962],"SPN":[10,236],"BEL":[11,156],"CZE":[12,150],"CAN":[13,4],"BRA":[14,56],"ROM":[15,252],"MEX":[16,120],"AUL":[17,6],"YUG":[18,205],"SWD":[19,101],"AUS":[20,29],"ARG":[21,29],"NTH":[22,14],"TUR":[23,109],"GRC":[24,65],"HUN":[25,27],"SAF":[26,0],"IRN":[27,40],"ETH":[28,100],"THI":[29,25],"POR":[30,36],"CHL":[31,30],"DEN":[32,16],"SWZ":[33,0],"AFG":[34,55],"CUB":[35,18],"FIN":[36,39],"LIT":[37,50],"LUX":[38,0],"NOR":[39,7],"NEP":[40,30],"LAT":[41,20],"BUL":[42,20],"COL":[43,6],"PER":[44,14],"URU":[45,11],"NEW":[46,0],"EST":[47,16],"VEN":[48,10],"BOL":[49,4],"GUA":[50,8],"ECU":[51,5],"SAL":[52,3],"ALB":[53,4],"HON":[54,3],"PAR":[55,4],"NIC":[56,1],"COS":[57,1],"PAN":[58,0],"LBR":[59,2]},"1930":{"USA":[1,256],"RUS":[2,562],"CHN":[3,1700],"UKG":[4,318],"GMY":[5,114],"FRN":[6,411],"JPN":[7,293],"ITA":[8,333],"POL":[9,263],"SPN":[10,134],"BEL":[11,69],"CZE":[12,130],"BRA":[13,57],"ROM":[14,192],"CAN":[15,5],"TUR":[16,149],"ARG":[17,38],"YUG":[18,112],"MEX":[19,65],"AUL":[20,7],"NTH":[21,14],"AUS":[22,21],"SWD":[23,39],"ETH":[24,100],"HUN":[25,35],"LUX":[26,0],"GRC":[27,66],"IRN":[28,40],"THI":[29,28],"SAF":[30,1],"POR":[31,40],"AFG":[32,60],"CHL":[33,23],"DEN":[34,11],"SWZ":[35,0],"FIN":[36,27],"CUB":[37,13],"BUL":[38,20],"COL":[39,7],"LAT":[40,21],"PER":[41,11],"NEP":[42,20],"NOR":[43,4],"IRE":[44,6],"LIT":[45,20],"URU":[46,9],"VEN":[47,6],"YAR":[48,18],"EST":[49,14],"NEW":[50,1],"BOL":[51,8],"ECU":[52,7],"GUA":[53,7],"ALB":[54,11],"SAU":[55,4],"PAR":[56,3],"SAL":[57,3],"DOM":[58,2],"LBR":[59,6],"HON":[60,2],"MON":[61,2],"NIC":[62,3],"COS":[63,0],"PAN":[64,0]},"1938":{"USA":[1,323],"RUS":[2,1566],"GMY":[3,782],"CHN":[4,900],"UKG":[5,376],"JPN":[6,370],"FRN":[7,581],"ITA":[8,486],"POL":[9,308],"SPN":[10,550],"CZE":[11,163],"BEL":[12,90],"BRA":[13,97],"CAN":[14,6],"ROM":[15,169],"TUR":[16,211],"AUL":[17,8],"ARG":[18,59],"YUG":[19,144],"MEX":[20,49],"SWD":[21,41],"AUS":[22,58],"NTH":[23,16],"HUN":[24,35],"IRN":[25,90],"SAF":[26,4],"EGY":[27,24],"GRC":[28,95],"THI":[29,38],"AFG":[30,103],"POR":[31,38],"LUX":[32,0],"COL":[33,18],"CHL":[34,23],"DEN":[35,11],"FIN":[36,36],"CUB":[37,19],"SWZ":[38,0],"IRQ":[39,28],"BUL":[40,20],"PER":[41,14],"NEP":[42,20],"NOR":[43,4],"LAT":[44,26],"LIT":[45,23],"IRE":[46,6],"VEN":[47,6],"URU":[48,9],"YAR":[49,18],"BOL":[50,10],"NEW":[51,1],"ECU":[52,8],"EST":[53,12],"SAU":[54,4],"GUA":[55,6],"HAI":[56,3],"PAR":[57,8],"ALB":[58,9],"MON":[59,2],"DOM":[60,3],"SAL":[61,3],"HON":[62,2],"NIC":[63,2],"LBR":[64,1],"COS":[65,0],"PAN":[66,0]},"1939":{"USA":[1,334],"GMY":[2,2750],"RUS":[3,1789],"UKG":[4,394],"CHN":[5,1488],"JPN":[6,957],"FRN":[7,581],"ITA":[8,581],"POL":[9,275],"SPN":[10,539],"CZE":[11,163],"BRA":[12,93],"BEL":[13,85],"CAN":[14,6],"ROM":[15,148],"ARG":[16,61],"AUL":[17,8],"YUG":[18,146],"NTH":[19,47],"TUR":[20,148],"MEX":[21,49],"SWD":[22,0],"SAF":[23,5],"HUN":[24,33],"EGY":[25,25],"IRN":[26,32],"GRC":[27,98],"THI":[28,31],"AFG":[29,103],"POR":[30,40],"LUX":[31,0],"COL":[32,15],"DEN":[33,12],"BUL":[34,48],"FIN":[35,37],"CHL":[36,24],"SWZ":[37,0],"CUB":[38,19],"NOR":[39,4],"IRQ":[40,19],"PER":[41,15],"NEP":[42,20],"IRE":[43,8],"LAT":[44,29],"LIT":[45,27],"VEN":[46,2],"URU":[47,9],"YAR":[48,18],"ECU":[49,8],"BOL":[50,10],"NEW":[51,1],"SAU":[52,4],"EST":[53,15],"GUA":[54,6],"HAI":[55,3],"ALB":[56,9],"PAR":[57,3],"SAL":[58,3],"DOM":[59,2],"NIC":[60,4],"HON":[61,1],"MON":[62,2],"LBR":[63,1],"COS":[64,0],"PAN":[65,0]},"1940":{"USA":[1,458],"GMY":[2,3300],"RUS":[3,4200],"UKG":[4,1020],"CHN":[5,2036],"FRN":[6,5000],"JPN":[7,957],"ITA":[8,1634],"SPN":[9,531],"CAN":[10,21],"ROM":[11,815],"BRA":[12,103],"BEL":[13,82],"AUL":[14,82],"ARG":[15,0],"SWZ":[16,650],"MEX":[17,0],"HUN":[18,0],"SAF":[19,0],"NTH":[20,64],"SWD":[21,100],"YUG":[22,149],"EGY":[23,50],"TUR":[24,0],"IRN":[25,120],"FIN":[26,300],"THI":[27,0],"GRC":[28,105],"COL":[29,0],"BUL":[30,163],"POR":[31,37],"CHL":[32,0],"AFG":[33,60],"DEN":[34,13],"LUX":[35,0],"CUB":[36,19],"PER":[37,0],"NOR":[38,4],"IRQ":[39,0],"IRE":[40,8],"VEN":[41,2],"URU":[42,0],"NEP":[43,20],"LAT":[44,34],"ECU":[45,0],"LIT":[46,33],"BOL":[47,10],"NEW":[48,1],"HAI":[49,0],"SAU":[50,4],"GUA":[51,0],"YAR":[52,18],"EST":[53,18],"DOM":[54,3],"PAR":[55,3],"SAL":[56,0],"HON":[57,0],"NIC":[58,0],"MON":[59,0],"LBR":[60,5],"COS":[61,0],"PAN":[62,0]},"1945":{"USA":[1,12123],"RUS":[2,12500],"CHN":[3,4775],"UKG":[4,5090],"GMY":[5,5300],"JPN":[6,6095],"FRN":[7,578],"CAN":[8,801],"ITA":[9,276],"BRA":[10,0],"AUL":[11,596],"SPN":[12,477],"POL":[13,197],"ARG":[14,0],"CZE":[15,250],"MEX":[16,0],"SAF":[17,0],"EGY":[18,0],"TUR":[19,514],"SWD":[20,400],"BEL":[21,80],"THI":[22,0],"ROM":[23,119],"NTH":[24,87],"HUN":[25,0],"IRN":[26,90],"YUG":[27,156],"SWZ":[28,525],"ETH":[29,0],"COL":[30,11],"IRQ":[31,0],"POR":[32,0],"GRC":[33,117],"CHL":[34,0],"CUB":[35,21],"AFG":[36,90],"BUL":[37,39],"DEN":[38,13],"PER":[39,32],"NEW":[40,0],"VEN":[41,2],"URU":[42,0],"FIN":[43,32],"NOR":[44,4],"NEP":[45,20],"SAU":[46,4],"IRE":[47,11],"ECU":[48,0],"BOL":[49,10],"GUA":[50,0],"LUX":[51,0],"HAI":[52,5],"YAR":[53,18],"MON":[54,80],"DOM":[55,4],"ALB":[56,60],"PAR":[57,6],"SAL":[58,0],"HON":[59,0],"NIC":[60,0],"LBR":[61,5],"PAN":[62,0],"COS":[63,1],"ICE":[64,0]},"1960":{"USA":[1,2306],"RUS":[2,3600],"CHN":[3,3234],"IND":[4,535],"UKG":[5,519],"GFR":[6,310],"JPN":[7,263],"FRN":[8,1025],"ITA":[9,321],"BRA":[10,241],"POL":[11,200],"INS":[12,316],"CAN":[13,121],"CZE":[14,303],"PAK":[15,223],"SPN":[16,371],"ROK":[17,650],"GDR":[18,111],"TAW":[19,600],"BEL":[20,110],"MEX":[21,50],"TUR":[22,435],"YUG":[23,370],"AUL":[24,47],"ROM":[25,227],"NTH":[26,151],"ARG":[27,130],"EGY":[28,160],"IRN":[29,208],"VEN":[30,23],"PRK":[31,400],"SAF":[32,22],"DRV":[33,240],"NIG":[34,5],"SWD":[35,29],"HUN":[36,80],"AUS":[37,35],"COL":[38,18],"PHI":[39,58],"THI":[40,97],"RVN":[41,160],"GRC":[42,160],"MYA":[43,79],"BUL":[44,118],"CHL":[45,41],"LUX":[46,3],"IRQ":[47,74],"POR":[48,78],"CUB":[49,46],"PER":[50,42],"MOR":[51,27],"ETH":[52,29],"SWZ":[53,0],"MAL":[54,20],"DEN":[55,32],"SAU":[56,30],"DRC":[57,25],"AFG":[58,60],"FIN":[59,42],"ISR":[60,65],"NOR":[61,37],"SUD":[62,10],"CAM":[63,35],"SRI":[64,6],"NEP":[65,20],"ECU":[66,18],"IRE":[67,13],"GHA":[68,5],"NEW":[69,12],"URU":[70,7],"TUN":[71,16],"DOM":[72,18],"ALB":[73,27],"BOL":[74,12],"GUA":[75,8],"LAO":[76,29],"LEB":[77,10],"MAG":[78,1],"YAR":[79,18],"HAI":[80,6],"MON":[81,24],"SEN":[82,1],"CAO":[83,1],"MLI":[84,3],"PAR":[85,11],"JOR":[86,0],"SAL":[87,7],"CDI":[88,1],"GUI":[89,3],"SOM":[90,4],"BFO":[91,0],"NIC":[92,5],"LIB":[93,5],"HON":[94,4],"CHA":[95,0],"NIR":[96,0],"PAN":[97,0],"BEN":[98,0],"COS":[99,0],"TOG":[100,0],"CEN":[101,0],"LBR":[102,3],"CYP":[103,1],"CON":[104,0],"MAA":[105,0],"GAB":[106,0],"ICE":[107,0]},"1962":{"USA":[1,2807],"RUS":[2,3000],"CHN":[3,2300],"IND":[4,800],"GFR":[5,354],"JPN":[6,235],"UKG":[7,475],"FRN":[8,705],"ITA":[9,470],"BRA":[10,185],"POL":[11,310],"INS":[12,375],"CAN":[13,124],"CZE":[14,305],"PAK":[15,249],"SPN":[16,340],"GDR":[17,144],"ROK":[18,570],"ROM":[19,304],"MEX":[20,64],"TUR":[21,420],"BEL":[22,110],"AUL":[23,49],"TAW":[24,570],"ARG":[25,129],"NTH":[26,141],"VEN":[27,23],"EGY":[28,220],"IRN":[29,200],"YUG":[30,250],"PRK":[31,380],"RVN":[32,400],"SAF":[33,24],"HUN":[34,120],"SWD":[35,80],"NIG":[36,7],"DRV":[37,260],"COL":[38,55],"CUB":[39,270],"AUS":[40,38],"PHI":[41,60],"THI":[42,83],"BUL":[43,135],"CHL":[44,63],"MYA":[45,100],"GRC":[46,160],"IRQ":[47,91],"LUX":[48,6],"PER":[49,48],"SWZ":[50,29],"POR":[51,80],"MOR":[52,45],"MAL":[53,46],"DEN":[54,47],"AFG":[55,104],"ETH":[56,30],"SAU":[57,37],"ALG":[58,45],"DRC":[59,20],"FIN":[60,47],"NOR":[61,34],"SYR":[62,54],"ISR":[63,65],"CAM":[64,70],"TRI":[65,1],"SUD":[66,18],"SRI":[67,10],"KUW":[68,1],"ECU":[69,24],"NEP":[70,20],"LAO":[71,60],"URU":[72,20],"GHA":[73,10],"ALB":[74,50],"IRE":[75,7],"TAZ":[76,2],"NEW":[77,12],"TUN":[78,18],"JOR":[79,35],"BOL":[80,18],"DOM":[81,19],"GUA":[82,8],"UGA":[83,2],"MAG":[84,3],"LEB":[85,10],"CAO":[86,5],"MON":[87,28],"SEN":[88,4],"PAR":[89,18],"HAI":[90,5],"MLI":[91,3],"CDI":[92,4],"SOM":[93,4],"SAL":[94,6],"GUI":[95,5],"YAR":[96,2],"LIB":[97,8],"BFO":[98,0],"HON":[99,6],"NIC":[100,5],"SIE":[101,2],"NIR":[102,0],"BUI":[103,1],"CHA":[104,0],"PAN":[105,0],"RWA":[106,1],"BEN":[107,1],"JAM":[108,2],"CON":[109,1],"COS":[110,0],"CEN":[111,0],"TOG":[112,1],"LBR":[113,3],"CYP":[114,1],"MAA":[115,0],"GAB":[116,0],"ICE":[117,0]},"1994":{"USA":[1,1710],"CHN":[2,2930],"RUS":[3,1400],"IND":[4,1260],"JPN":[5,233],"GMY":[6,362],"BRA":[7,296],"UKG":[8,257],"ROK":[9,750],"FRN":[10,506],"ITA":[11,436],"UKR":[12,495],"TUR":[13,811],"INS":[14,280],"MEX":[15,175],"PAK":[16,580],"PRK":[17,1100],"CAN":[18,75],"IRN":[19,528],"SPN":[20,213],"TAW":[21,425],"SAU":[22,164],"POL":[23,255],"EGY":[24,430],"DRV":[25,700],"SAF":[26,75],"AUL":[27,65],"NIG":[28,80],"THI":[29,290],"NTH":[30,77],"IRQ":[31,425],"BNG":[32,113],"ARG":[33,69],"ROM":[34,200],"BEL":[35,53],"PHI":[36,104],"MYA":[37,322],"VEN":[38,75],"COL":[39,146],"SYR":[40,320],"SWD":[41,70],"ALG":[42,126],"CZR":[43,90],"MOR":[44,195],"KZK":[45,18],"ISR":[46,185],"GRC":[47,206],"MAL":[48,115],"PER":[49,112],"ETH":[50,120],"DRC":[51,40],"CHL":[52,102],"SIN":[53,56],"AUS":[54,45],"YUG":[55,130],"UZB":[56,20],"POR":[57,122],"SUD":[58,82],"BUL":[59,80],"FIN":[60,35],"BLR":[61,75],"HUN":[62,60],"LIB":[63,80],"CUB":[64,140],"SWZ":[65,39],"SLO":[66,47],"TAZ":[67,50],"UAE":[68,60],"NOR":[69,33],"KUW":[70,15],"SRI":[71,110],"DEN":[72,28],"ANG":[73,120],"ECU":[74,57],"AFG":[75,45],"KEN":[76,22],"YEM":[77,69],"JOR":[78,100],"UGA":[79,60],"AZE":[80,50],"CRO":[81,70],"ZIM":[82,43],"CDI":[83,15],"CAM":[84,70],"NEP":[85,35],"MZM":[86,11],"GHA":[87,7],"BOS":[88,70],"NEW":[89,10],"OMA":[90,35],"BOL":[91,28],"TUN":[92,35],"CAO":[93,12],"GUA":[94,34],"LUX":[95,1],"DOM":[96,22],"ZAM":[97,16],"ARM":[98,45],"MAG":[99,21],"SEN":[100,14],"SAL":[101,30],"ALB":[102,65],"IRE":[103,17],"LEB":[104,50],"TKM":[105,15],"QAT":[106,10],"SOM":[107,0],"CHA":[108,40],"MLD":[109,11],"LAO":[110,45],"ERI":[111,55],"GRG":[112,7],"BFO":[113,9],"URU":[114,25],"MLI":[115,12],"LIT":[116,10],"HON":[117,17],"MAW":[118,10],"BAH":[119,8],"HAI":[120,0],"SLV":[121,17],"RWA":[122,30],"GUI":[123,12],"TRI":[124,2],"NIR":[125,5],"PAR":[126,16],"NIC":[127,14],"KYR":[128,13],"LAT":[129,6],"BUI":[130,17],"BEN":[131,8],"TAJ":[132,3],"CON":[133,10],"MON":[134,18],"PAN":[135,11],"COS":[136,8],"MAC":[137,10],"CYP":[138,10],"TOG":[139,8],"SIE":[140,5],"MAA":[141,16],"PNG":[142,4],"CEN":[143,4],"BOT":[144,7],"GAB":[145,6],"LBR":[146,0],"EST":[147,4],"JAM":[148,3],"BRU":[149,5],"NAM":[150,8],"BHU":[151,5],"DJI":[152,8],"GNB":[153,7],"LES":[154,2],"FIJ":[155,4],"MAS":[156,1],"SWA":[157,3],"SUR":[158,2],"GUY":[159,2],"GAM":[160,1],"ICE":[161,0],"BHM":[162,0],"MLT":[163,2],"EQG":[164,1],"COM":[165,0],"CAP":[166,1],"BLZ":[167,1],"BAR":[168,0],"SEY":[169,1],"SOL":[170,0],"STP":[171,1],"MAD":[172,0],"WSM":[173,0],"VAN":[174,0],"SLU":[175,0],"FSM":[176,0],"SVG":[177,0],"GRN":[178,0],"AAB":[179,0],"MNC":[180,0],"DMA":[181,0],"SKN":[182,0],"SNM":[183,0],"AND":[184,0],"MSI":[185,0],"LIE":[186,0],"PAL":[187,0]},"2000":{"CHN":[1,2810],"USA":[2,1366],"IND":[3,1303],"RUS":[4,1004],"JPN":[5,237],"GMY":[6,221],"BRA":[7,288],"ROK":[8,683],"UKG":[9,212],"FRN":[10,294],"ITA":[11,251],"UKR":[12,304],"TUR":[13,610],"INS":[14,297],"MEX":[15,193],"PAK":[16,612],"IRN":[17,513],"TAW":[18,370],"CAN":[19,59],"SAU":[20,202],"PRK":[21,1055],"SPN":[22,166],"EGY":[23,448],"POL":[24,217],"DRV":[25,484],"SAF":[26,63],"THI":[27,301],"AUL":[28,51],"BNG":[29,137],"NIG":[30,76],"IRQ":[31,429],"ARG":[32,71],"PHI":[33,106],"NTH":[34,52],"COL":[35,152],"ETH":[36,352],"MYA":[37,344],"VEN":[38,56],"BEL":[39,39],"ROM":[40,207],"SYR":[41,316],"ALG":[42,124],"AFG":[43,400],"ISR":[44,172],"SWD":[45,53],"MOR":[46,198],"MAL":[47,96],"GRC":[48,159],"KZK":[49,64],"DRC":[50,56],"CHL":[51,87],"PER":[52,115],"CZR":[53,58],"UZB":[54,59],"SIN":[55,60],"AUS":[56,40],"BLR":[57,83],"SUD":[58,104],"UAE":[59,65],"YUG":[60,98],"FIN":[61,32],"LIB":[62,76],"ANG":[63,108],"BUL":[64,80],"TAZ":[65,34],"KUW":[66,15],"SRI":[67,115],"HUN":[68,44],"POR":[69,45],"ERI":[70,200],"CAM":[71,140],"NOR":[72,27],"SLO":[73,39],"ECU":[74,58],"SWZ":[75,28],"CUB":[76,58],"KEN":[77,22],"YEM":[78,66],"JOR":[79,104],"DEN":[80,22],"AZE":[81,72],"UGA":[82,50],"NEP":[83,50],"ZIM":[84,40],"GHA":[85,7],"OMA":[86,44],"MZM":[87,6],"CDI":[88,8],"CRO":[89,61],"BOL":[90,32],"NEW":[91,9],"TUN":[92,35],"MAG":[93,0],"GUA":[94,31],"DOM":[95,24],"RWA":[96,70],"QAT":[97,12],"CAO":[98,7],"SOM":[99,50],"LEB":[100,64],"ZAM":[101,22],"ARM":[102,41],"TKM":[103,14],"IRE":[104,12],"SEN":[105,9],"SAL":[106,17],"CHA":[107,30],"LUX":[108,1],"GRG":[109,27],"ALB":[110,54],"BUI":[111,40],"URU":[112,24],"BAH":[113,11],"BFO":[114,7],"TRI":[115,3],"LIT":[116,13],"HAI":[117,0],"BOS":[118,30],"MLD":[119,10],"PAR":[120,20],"MLI":[121,7],"MAW":[122,5],"NIR":[123,5],"LAO":[124,29],"HON":[125,8],"GUI":[126,10],"NIC":[127,16],"KYR":[128,9],"SLV":[129,9],"TAJ":[130,6],"CON":[131,10],"LAT":[132,5],"BEN":[133,5],"MAC":[134,16],"LBR":[135,15],"PAN":[136,0],"TOG":[137,7],"COS":[138,0],"MAA":[139,16],"MON":[140,9],"SIE":[141,3],"CYP":[142,10],"PNG":[143,4],"BOT":[144,9],"JAM":[145,3],"CEN":[146,3],"EST":[147,5],"GAB":[148,5],"BRU":[149,5],"NAM":[150,9],"BHU":[151,6],"DJI":[152,8],"GNB":[153,7],"LES":[154,2],"SWA":[155,0],"FIJ":[156,4],"MAS":[157,0],"SUR":[158,2],"GUY":[159,2],"ICE":[160,0],"GAM":[161,1],"BHM":[162,1],"EQG":[163,1],"MLT":[164,2],"COM":[165,0],"CAP":[166,1],"BAR":[167,1],"BLZ":[168,1],"MAD":[169,0],"SOL":[170,0],"STP":[171,0],"VAN":[172,0],"WSM":[173,0],"SLU":[174,0],"SEY":[175,0],"TON":[176,0],"FSM":[177,0],"SVG":[178,0],"AAB":[179,0],"GRN":[180,0],"KIR":[181,0],"AND":[182,0],"MNC":[183,0],"SNM":[184,0],"DMA":[185,0],"MSI":[186,0],"SKN":[187,0],"LIE":[188,0],"PAL":[189,0],"NAU":[190,0],"TUV":[191,0]},"2010":{"CHN":[1,2285],"USA":[2,1580],"IND":[3,1325],"RUS":[4,1027],"JPN":[5,230],"BRA":[6,328],"ROK":[7,687],"GMY":[8,251],"FRN":[9,353],"UKG":[10,175],"TUR":[11,511],"MEX":[12,268],"INS":[13,302],"PAK":[14,617],"IRN":[15,523],"ITA":[16,293],"SAU":[17,234],"PRK":[18,1106],"EGY":[19,469],"CAN":[20,66],"UKR":[21,130],"NIG":[22,80],"SPN":[23,128],"DRV":[24,455],"THI":[25,306],"IRQ":[26,578],"BNG":[27,157],"AUL":[28,55],"COL":[29,285],"SAF":[30,62],"TAW":[31,290],"POL":[32,100],"ARG":[33,73],"PHI":[34,120],"MYA":[35,406],"NTH":[36,47],"SYR":[37,325],"DRC":[38,151],"MAL":[39,109],"VEN":[40,115],"ISR":[41,177],"ALG":[42,147],"UAE":[43,51],"MOR":[44,196],"ETH":[45,138],"GRC":[46,157],"PER":[47,114],"BEL":[48,38],"KZK":[49,49],"SIN":[50,73],"SUD":[51,109],"CHL":[52,61],"ROM":[53,73],"UZB":[54,67],"ANG":[55,107],"ERI":[56,202],"SWD":[57,13],"SRI":[58,161],"AUS":[59,27],"TAZ":[60,27],"BLR":[61,73],"CZR":[62,18],"AFG":[63,94],"KUW":[64,16],"POR":[65,43],"YEM":[66,67],"KEN":[67,24],"FIN":[68,23],"LIB":[69,76],"NOR":[70,24],"NEP":[71,96],"ECU":[72,58],"CAM":[73,124],"UGA":[74,45],"QAT":[75,12],"SWZ":[76,22],"JOR":[77,101],"AZE":[78,67],"CUB":[79,49],"HUN":[80,29],"OMA":[81,43],"GHA":[82,16],"MZM":[83,11],"DEN":[84,27],"CDI":[85,17],"SLO":[86,17],"CAO":[87,14],"BOL":[88,46],"BUL":[89,35],"DOM":[90,50],"YUG":[91,29],"LEB":[92,59],"TUN":[93,36],"ZIM":[94,29],"MAG":[95,14],"GUA":[96,15],"NEW":[97,10],"ZAM":[98,15],"TKM":[99,22],"BFO":[100,11],"SEN":[101,14],"MAW":[102,5],"RWA":[103,33],"GUI":[104,12],"SOM":[105,2],"CHA":[106,25],"ARM":[107,47],"MLI":[108,7],"IRE":[109,10],"LAO":[110,29],"CRO":[111,19],"HAI":[112,0],"NIR":[113,5],"URU":[114,25],"PAR":[115,11],"BAH":[116,8],"TRI":[117,4],"HON":[118,12],"BUI":[119,20],"GRG":[120,21],"CON":[121,10],"SAL":[122,16],"LIT":[123,9],"BEN":[124,5],"BOS":[125,11],"LUX":[126,1],"NIC":[127,12],"TAJ":[128,9],"TOG":[129,9],"SIE":[130,11],"KYR":[131,11],"SLV":[132,7],"LAT":[133,6],"MAA":[134,16],"ALB":[135,14],"MON":[136,10],"PAN":[137,0],"COS":[138,0],"PNG":[139,3],"MAC":[140,8],"MLD":[141,6],"LBR":[142,2],"BOT":[143,9],"NAM":[144,9],"CEN":[145,3],"GAB":[146,5],"JAM":[147,3],"CYP":[148,10],"EST":[149,5],"BRU":[150,7],"DJI":[151,10],"GNB":[152,6],"GAM":[153,1],"KOS":[154,0],"LES":[155,2],"MNG":[156,3],"FIJ":[157,4],"SWA":[158,0],"EQG":[159,1],"BHU":[160,0],"SUR":[161,2],"MAS":[162,0],"MLT":[163,2],"ETM":[164,1],"GUY":[165,1],"ICE":[166,0],"COM":[167,0],"BHM":[168,1],"CAP":[169,1],"BAR":[170,1],"BLZ":[171,1],"SOL":[172,0],"FSM":[173,0],"MAD":[174,0],"STP":[175,0],"VAN":[176,0],"SEY":[177,0],"WSM":[178,0],"SLU":[179,0],"AAB":[180,0],"GRN":[181,0],"SVG":[182,0],"TON":[183,0],"AND":[184,0],"KIR":[185,0],"MNC":[186,0],"LIE":[187,0],"SNM":[188,0],"DMA":[189,0],"SKN":[190,0],"MSI":[191,0],"PAL":[192,0],"NAU":[193,0],"TUV":[194,0]}};
+ const atlasCowAliases=Object.fromEntries('GBR:UKG NLD:NTH FRA:FRN CHE:SWZ ESP:SPN PRT:POR DEU:GMY AUT:AUS CZE:CZR SVN:SLV SVK:SLO MNE:MNG MKD:MAC BIH:BOS XKX:KOS GRC:GRC MDA:MLD GEO:GRG AZE:AZE SWE:SWD ISL:ICE CPV:CAP SEN:SEN MRT:MAA NER:NIR CIV:CDI GIN:GUI BFA:BFO CMR:CAO NGA:NIG CAF:CEN TCD:CHA COG:CON COD:DRC TZA:TAZ BDI:BUI MOZ:MZM MWI:MAW ZAF:SAF SWZ:SWA MDG:MAG MUS:MAS SYC:SEY DZA:ALG MAR:MOR LBY:LIB SAU:SAU KAZ:KZK MNG:MON TWN:TAW KOR:ROK BGD:BNG LKA:SRI THA:THI KHM:CAM VNM:DRV MYS:MAL SGP:SIN BRN:BRU PHL:PHI IDN:INS TLS:ETM AUS:AUL NZL:NEW VUT:VAN SLB:SOL FJI:FIJ BHS:BHM TTO:TRI BRB:BAR GRD:GRN LCA:SLU VCT:SVG ATG:AAB KNA:SKN GTM:GUA HND:HON SLV:SAL CRI:COS PRY:PAR URY:URU BOL:BOL ROU:ROM LVA:LAT LTU:LIT BGR:BUL SDN:SUD SSD:SSD ARE:UAE BHR:BAH'.split(' ').map(x=>x.split(':')));
+ function atlasRosterYear(){const mode=String(S.mode||'');if(mode==='modern')return 2026;if(mode.startsWith('alt_'))return 1962;const match=mode.match(/(?:historic)?(\d{4})/);return match?Number(match[1]):1939}
+ const atlasArmyVersion=()=> '4:'+atlasRosterYear();
+ const atlasGeoISO=g=>g.code!=='-99'?g.code:({'France':'FRA','Norway':'NOR','Kosovo':'XKX'})[g.name];
+ function atlasCountryISO(id){
+  const c=country(id);if(!c)return null;
+  const name0=String(c.name||'').toLowerCase(),equal=n=>String(n||'').toLowerCase()===name0;
+  const match=G.countries.find(g=>equal(g.name)||equal(ko[g.name])||equal(atlasGeoISO(g)));
+  if(match)return atlasGeoISO(match);
+  // Exact known labels take precedence over large modern territory overlap.
+  const labels=[
+   [/^(?:united states(?: of america)?|usa|미국)$/,'USA'],[/^(?:british empire|great britain|united kingdom(?: of great britain and ireland)?|uk|대영제국|영국)$/,'GBR'],
+   [/^(?:german empire|german reich|germany|prussia|kingdom of prussia|독일 제국|독일국|프로이센)$/,'DEU'],[/^(?:russian empire|soviet union|ussr|union of soviet socialist republics|러시아 제국|소련)$/,'RUS'],
+   [/^(?:austrian empire|austria-hungary|austro-hungarian empire|오스트리아 제국|오스트리아-헝가리)$/,'AUT'],[/^(?:ottoman empire|ottoman turkey|turkiye|türkiye|오스만 제국|튀르키예)$/,'TUR'],
+   [/^(?:qing empire|qing dynasty|china, empire of|republic of china|people's republic of china|청나라|중화민국|중화인민공화국)$/,'CHN'],
+   [/^(?:empire of japan|japanese empire|일본 제국)$/,'JPN'],[/^(?:kingdom of italy|이탈리아 왕국)$/,'ITA'],
+   [/^(?:french empire|french republic|vichy france|프랑스 제국|프랑스 공화국|비시 프랑스)$/,'FRA'],
+   [/^(?:persia|persian empire|페르시아)$/,'IRN'],[/^(?:republic of korea|대한민국|남한)$/,'KOR'],[/^(?:democratic people's republic of korea|dprk|북한)$/,'PRK'],[/^(?:kingdom of korea|korean empire|joseon|대한제국|조선)$/,'KOR'],
+   [/^(?:czechoslovakia|체코슬로바키아)$/,'CZE'],[/^(?:yugoslavia|kingdom of yugoslavia|유고슬라비아)$/,'YUG'],[/^(?:west germany|federal republic of germany|서독)$/,'GFR'],[/^(?:east germany|german democratic republic|동독)$/,'GDR']
+  ];
+  for(const [rx,code] of labels)if(rx.test(name0))return code;
+  // A custom federation or renamed state must not inherit a major power's exact published rank.
+  return null
+ }
+ function atlasArmyProfile(id){
+  const year=atlasRosterYear(),iso=atlasCountryISO(id),modern=year>=2020&&String(S.mode)==='modern';
+  if(modern&&atlasModernRank[iso])return {year:2026,rank:atlasModernRank[iso],source:'GFP 2026 · 재래식 종합 순위',historical:false};
+  const ref=year===1815?1816:year,table=atlasHistoricalRank[ref];if(!table||!iso)return null;
+  let code=atlasCowAliases[iso]||iso;
+  if(iso==='AUT'&&year<1919)code='AUH';
+  if(iso==='CZE'&&year<1993)code='CZE';
+  if(iso==='DEU'&&year>=1949&&year<1990)code='GFR';
+  if(iso==='KOR'&&year<1910)code='KOR';
+  if(iso==='TWN'&&year<1949)return null;
+  if(iso==='VNM'&&year>=1976)code='DRV';
+  const record=table[code];if(!record)return null;
+  return {year:ref,rank:record[0],personnel:record[1]*1000,source:'COW NMC v5.0 · 물적 국력 지수(CINC)',historical:true};
+ }
+ function atlasRankCompanies(rank){return clamp(Math.round(12+3438/(1+.16*(rank-1))**1.10+(146-Math.min(rank,146))),8,3600)}
  function nationalArmyCount(id){
+  const profile=atlasArmyProfile(id);if(profile)return atlasRankCompanies(profile.rank);
   let area=0;const measure=poly=>Math.abs(areaRing(poly[0]))*12300*Math.max(.15,Math.cos((poly[0][0]?.[1]||0)*Math.PI/180));
   for(const g of G.countries)if(S.base[g.id]===id)for(const poly of g.polys)area+=measure(poly);
   for(const o of S.claims)if(o.owner===id)for(const poly of o.polys)area+=measure(poly);
   const population=S.economy?.states?.[id]?.population||Math.max(50000,Math.min(150000000,area*22));
-  return clamp(Math.round(8+32*Math.sqrt(Math.max(0,area)/1000)+50*Math.sqrt(population/1000000)),8,3600)
+  // Unranked recognized modern states get a small estimate; fictional states keep their sandbox size.
+  const ceiling=S.mode==='modern'&&atlasCountryISO(id)?75:3600;
+  return clamp(Math.round(8+32*Math.sqrt(Math.max(0,area)/1000)+50*Math.sqrt(population/1000000)),8,ceiling)
  }
  function nationalArmyLevel(id){const n=nationalArmyCount(id);return n<80?'micro':n<300?'small':n<900?'regional':n<2200?'major':'great'}
  function nationalReserveRatio(id){
- // Rank within the current sandbox, based on each country's generated military strength.
- const strength=nationalArmyCount(id);
- const rank=1+S.countries.reduce((n,c)=>n+(nationalArmyCount(c.id)>strength?1:0),0);
- return rank<=8?4.65:rank<=20?3.9:rank<=50?2.75:rank<=100?1.8:1.15
-}
+  const rank=atlasArmyProfile(id)?.rank;
+  if(rank==null){const n=nationalArmyCount(id);return n>=2200?4.65:n>=900?3.9:n>=300?2.75:n>=80?1.8:1.15}
+  return rank<=8?4.65:rank<=20?3.9:rank<=50?2.75:rank<=100?1.8:1.15
+ }
+ function atlasMilitaryProfileHTML(id){
+  const p=atlasArmyProfile(id),rank=p?'#'+p.rank:'미평가',note=p?(p.historical?p.year+'년 CINC 물적 국력 순위 · 전투력 자체의 순위 아님':p.source):'공개 순위에 정확히 대응하지 않는 국가 · 게임 추정';
+  return '<div class="item"><b>'+esc(name(id))+' · '+esc(rank)+'</b><small> · '+esc(note)+(p?' · <a href="'+(p.historical?'https://correlatesofwar.org/data-sets/national-material-capabilities/':'https://www.globalfirepower.com/countries-listing.php')+'" target="_blank" rel="noopener noreferrer">출처</a>':'')+'</small><div class="statgrid">'+stat('기준 모의 중대',num(nationalArmyCount(id)))+stat('게임 예비 비율',nationalReserveRatio(id).toFixed(2)+'×')+(p?.historical&&p.personnel>0?stat('자료상 군 인원 (추정)',num(p.personnel)):'')+'</div></div>'
+ }
 function automaticArmyPreset(id,exclude=null,defending=false){
   let used=0;for(const w of S.wars||[])if(w.active&&w.id!==exclude&&countriesOf(w).includes(id))used+=totalForce(w.mobilization?.phase==='assembly'?w.mobilization.targets[id]:w.forces[id]);
   return armyPreset(Math.max(0,Math.round(nationalArmyCount(id)*(defending?1:.82))-used))
@@ -8985,76 +9030,101 @@ function automaticArmyPreset(id,exclude=null,defending=false){
    g.active-=n;r.active-=n;r.lost+=n;r.dailyLost+=n;loss+=n;if(!g.active){g.eliminated=true;g.unplaced=true;g.order=null;g.line=null;g.transferPending=false;delete g.assemblyRoute}g.status=g.active?'포위 · 보급 단절':'전투 불능'
   }return {trapped,loss}
  }
- function gameCombatModifiers(v,attacker){
-  const t=v.terrain||{},defender=attacker===1?-1:1,attack=(attacker===1?v.a:v.b)*(1+Math.min(.5,(attacker===1?v.fireA:v.fireB)||0)+Math.min(.08,((attacker===1?v.scoutA:v.scoutB)||0)*.02)),defense=(attacker===1?v.b:v.a)+((attacker===1?v.guardB:v.guardA)||0)*.35;
-  const isolated=v.pocketSide===defender,attackIsolated=v.pocketSide===attacker;
-  let defenseBonus=1.12,move=1;defenseBonus*=1+Math.min(.18,.03*Math.min((attacker===1?v.antiB:v.antiA)||0,(attacker===1?v.armorA:v.armorB)||0));
-  if(t.river){defenseBonus*=1.35;move*=.65}
-  if(t.mountain){defenseBonus*=1.4;move*=.6}
-  if(t.city){defenseBonus*=1.55;move*=.5}
-  // An abstract siege meter reduces the city bonus over subsequent game days.
-  if(t.city)defenseBonus=1+(defenseBonus-1)*(1-clamp(v.siege||0,0,1)*.75);
-  const fort=t.fort;if(fort&&v.fortSide===defender){defenseBonus*=1+.22*fort.level*fort.integrity;move*=1/(1+.28*fort.level*fort.integrity)}const specialist=attacker===1?v.specialA:v.specialB;if(t.mountain&&specialist>0){defenseBonus=1+(defenseBonus-1)*(1-.25*specialist);move=Math.min(1,move*(1+.35*specialist))}
-  const a=attack*(attackIsolated?.80:1)*(isolated?1.15:1),b=defense*defenseBonus*(isolated?.80:1);
-  return {pressure:(a-b)/Math.max(.001,a+b),move,defenseBonus}
- }
-
- function sectorModel(w,l,groupIndex){
-  const line=l.p,len=Math.max(.001,lineLength(line)),count=clamp(Math.ceil(len/.24),1,100),closed=!!l.closed;
-  const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count));
-  const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),anti=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
-  for(const g of (groupIndex?groupIndex.get(l.id)||[]:S.companyGroups)){
-   if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
-   const active=g.active??personnelSize[g.type];if(active<=0||g.eliminated||g.surrendered||g.order?.kind==='landing'&&!rawControl(g.p))continue;
-   const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor&&dist(g.p,g.frontAnchor)<.20?g.frontAnchor:g.p;
-   let idx=0,best2=Infinity;for(let j=0;j<count;j++){const dx=anchor[0]-centers[j][0],dy=anchor[1]-centers[j][1],d=dx*dx+dy*dy;if(d<best2){idx=j;best2=d}}const best=Math.sqrt(best2);
-   const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
-   const strength=active/personnelSize[g.type]*(.35+.65*(g.supply??1)),factor=clamp(1-best/(reach*2),.5,1);
-   if(role==='guard'||role==='reserve'){guards[idx][g.owner]+=strength*factor*branchProfile[g.type].power;if(g.type==='td'||g.type==='at')anti[idx][g.owner]+=strength*factor;continue}
-   if(role==='fire'){if(g.fireDay===S.time)fires[idx][g.owner]+=strength*factor*branchProfile[g.type].power;continue}
-   cells[idx][g.owner][g.type]+=strength*factor;
+ // Game-only local influence. Equal arc-length cells use a cached spatial index, never a global average.
+ const atlasSectorGeometry=new WeakMap();
+ function atlasSectorLayout(l){
+  const line=l.p,prior=atlasSectorGeometry.get(line);if(prior)return prior;
+  const len=Math.max(.001,lineLength(line)),count=clamp(Math.ceil(len/.13),1,640),closed=!!l.closed,spacing=len/count;
+  const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count)),size=.22,bins=new Map();let offset=0;
+  for(let i=1;i<line.length;i++){
+   const a=line[i-1],b=line[i],length=dist(a,b);if(length<1e-10)continue;
+   const e={a,b,offset,length};offset+=length;
+   for(let x=Math.floor((Math.min(a[0],b[0])-.24)/size);x<=Math.floor((Math.max(a[0],b[0])+.24)/size);x++)for(let y=Math.floor((Math.min(a[1],b[1])-.24)/size);y<=Math.floor((Math.max(a[1],b[1])+.24)/size);y++){const k=x+','+y;let row=bins.get(k);if(!row)bins.set(k,row=[]);row.push(e)}
   }
-  const values=cells.map((_,i)=>{
-   const f={[w.a]:emptyForce(),[w.b]:emptyForce()},def={[w.a]:0,[w.b]:0},counter={[w.a]:0,[w.b]:0},fire={[w.a]:0,[w.b]:0};
-   const neighborWeights=new Map([[i,1]]);
-   for(const j of [-1,1]){let k=i+j;if(closed)k=(k+count)%count;else if(k<0||k>=count)continue;if(!neighborWeights.has(k))neighborWeights.set(k,.42)}
-   for(const [k,weight] of neighborWeights){
-    for(const side of [w.a,w.b]){for(const [type] of forceTypes)f[side][type]+=cells[k][side][type]*weight;def[side]+=guards[k][side]*weight;counter[side]+=anti[k][side]*weight;fire[side]+=fires[k][side]*weight}
-   }
-   const a=forcePower(w,w.a,f[w.a]),b=forcePower(w,w.b,f[w.b]);
-   // A small persistent fictional sector resistance modifier, not day-by-day random winner selection.
-   const p=centers[i],bias=.12*Math.sin(p[0]*1.6+p[1]*1.1)+.07*Math.sin(p[1]*3.3-p[0]*.9);
-   const ratio=(a-b)/Math.max(.001,a+b),pressure=clamp(ratio+bias*(1-Math.abs(ratio)),-1,1);
-   const terrain=gameTerrain(p),cityKey=terrain.city?.id,side=gamePocketSide(w,l);return {a,b,pressure,guardA:def[w.a],guardB:def[w.b],fireA:fire[w.a],fireB:fire[w.b],scoutA:f[w.a].recon,scoutB:f[w.b].recon,antiA:counter[w.a],antiB:counter[w.b],armorA:f[w.a].lt+f[w.a].armor+f[w.a].ht,armorB:f[w.b].lt+f[w.b].armor+f[w.b].ht,withdrawA:w.stance?.[w.a]==='withdraw',withdrawB:w.stance?.[w.b]==='withdraw',terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:side===w.a?1:side===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(f[w.a]),frontB:frontlineCount(f[w.b]),mobA:mobility(f[w.a]),mobB:mobility(f[w.b]),specialA:f[w.a].mountain/Math.max(1,frontlineCount(f[w.a])),specialB:f[w.b].mountain/Math.max(1,frontlineCount(f[w.b]))}
-  });
-  for(let i=0;i<values.length;i++){
-    const left=values[closed?(i+count-1)%count:Math.max(0,i-1)],right=values[closed?(i+1)%count:Math.min(count-1,i+1)];
-    values[i].safeA=![left,right].some(n=>n.frontA<.12&&n.b>.12&&n.b>n.a*.75);
-    values[i].safeB=![left,right].some(n=>n.frontB<.12&&n.a>.12&&n.a>n.b*.75);
-   }
-   return {count,len,closed,values,at(t){
-   const x=clamp(t,0,1)*count-.5,i=Math.floor(x),r=x-i;
-   const get=k=>values[closed?(k+count)%count:clamp(k,0,count-1)];
-   const a=get(i),b=get(i+1),mix=k=>a[k]*(1-r)+b[k]*r;
-   const near=r<.5?a:b;return {...near,a:mix('a'),b:mix('b'),pressure:mix('pressure'),guardA:mix('guardA'),guardB:mix('guardB'),fireA:mix('fireA'),fireB:mix('fireB'),scoutA:mix('scoutA'),scoutB:mix('scoutB'),antiA:mix('antiA'),antiB:mix('antiB'),armorA:mix('armorA'),armorB:mix('armorB'),frontA:mix('frontA'),frontB:mix('frontB'),mobA:mix('mobA'),mobB:mix('mobB'),specialA:mix('specialA'),specialB:mix('specialB')}
-  }}
+  const locate=p=>{let best=null,bd=.24;for(const e of bins.get(Math.floor(p[0]/size)+','+Math.floor(p[1]/size))||[]){const q=projection(p,e.a,e.b);if(q.d<bd){bd=q.d;best={d:q.d,t:clamp((e.offset+e.length*q.t)/len,0,1)}}}return best};
+  const slot=i=>closed?(i%count+count)%count:clamp(i,0,count-1);
+  const layout={len,count,closed,spacing,centers,locate,slot};atlasSectorGeometry.set(line,layout);return layout
  }
-
+ function gameCombatModifiers(v,attacker){
+  const t=v.terrain||{},defender=-attacker,A=attacker===1,own=A?v.a:v.b,enemy=A?v.b:v.a,guardOwn=A?v.guardA:v.guardB,guardEnemy=A?v.guardB:v.guardA;
+  const supportOwn=A?v.fireA:v.fireB,supportEnemy=A?v.fireB:v.fireA,scout=A?v.scoutA:v.scoutB;
+  let attack=own*(1+Math.min(.22,(scout||0)*.045))+Math.min(own*.55,supportOwn||0)*.7;
+  let defense=enemy+(guardEnemy||0)*.8+Math.min((enemy+(guardEnemy||0))*.55,supportEnemy||0)*.55;
+  let defenseBonus=1.10,move=1;
+  defenseBonus*=1+Math.min(.22,.08*Math.min(A?v.antiB||0:v.antiA||0,A?v.armorA||0:v.armorB||0));
+  if(t.river){defenseBonus*=1.33;move*=.72}
+  if(t.mountain){defenseBonus*=1.38;move*=.65}
+  if(t.city){defenseBonus*=1.46;move*=.59;defenseBonus=1+(defenseBonus-1)*(1-clamp(v.siege||0,0,1)*.70)}
+  const fort=t.fort;if(fort&&v.fortSide===defender){defenseBonus*=1+.20*fort.level*fort.integrity;move/=1+.23*fort.level*fort.integrity}
+  const specialist=A?v.specialA:v.specialB;if(t.mountain&&specialist>0){defenseBonus=1+(defenseBonus-1)*(1-.25*specialist);move=Math.min(1,move*(1+.30*specialist))}
+  if(v.pocketSide===attacker)attack*=.82;if(v.pocketSide===defender)defense*=.86;
+  // Both sides use the same normalized rules, including defensive support and local readiness.
+  const supply=clamp((A?v.supplyA:v.supplyB)??1,0,1);attack*=.45+.55*supply;move*=.30+.70*supply;
+  defense*=defenseBonus;
+  return {pressure:(attack-defense)/Math.max(.001,attack+defense),move,defenseBonus,attack,defense}
+ }
  function sectorDecision(v,autoA,autoB){
-  if(v.a+v.b<=1e-9)return {sign:0,step:0};
-  // Compare the two abstract attack/defense outcomes instead of treating attack and defense equally.
-  const a=gameCombatModifiers(v,1),b=gameCombatModifiers(v,-1);
-  const sign=a.pressure>.07&&autoA&&v.frontA>.001&&(v.safeA!==false||v.pocketSide===-1)?1:b.pressure>.07&&autoB&&v.frontB>.001&&(v.safeB!==false||v.pocketSide===1)?-1:0;
-  if(!sign)return {sign:0,step:0,defense:true};
-  const m=sign===1?a:b,gap=clamp((m.pressure-.07)/.93,0,1),mob=sign===1?v.mobA:v.mobB,front=sign===1?v.frontA:v.frontB;
-  // Fictional game balance curve, independent of any actual military movement model.
-  const tempo=1+2*gap*gap;return {sign,step:(.004*gap+.040*gap*gap)*clamp(mob,.6,1.65)*clamp(front/1.2,.15,1)*m.move*tempo}
+  const a=gameCombatModifiers(v,1),b=gameCombatModifiers(v,-1),occupied=(v.a||0)+(v.b||0)+(v.guardA||0)+(v.guardB||0)>1e-8;
+  // Advantage is a signed game score, not a probability or a declared win.
+  const score=!occupied?0:clamp((a.pressure-b.pressure)/2,-1,1);
+  const canA=autoA&&v.frontA>.015&&(v.supplyA??1)>.04&&a.pressure>.055;
+  const canB=autoB&&v.frontB>.015&&(v.supplyB??1)>.04&&b.pressure>.055;
+  const sign=canA&&(!canB||a.pressure>b.pressure+.025)?1:canB&&(!canA||b.pressure>a.pressure+.025)?-1:0;
+  if(!sign)return {sign:0,step:0,score,occupied,defense:true};
+  const m=sign===1?a:b,gap=clamp((m.pressure-.055)/.945,0,1),mob=clamp(sign===1?v.mobA:v.mobB,.55,1.65),front=sign===1?v.frontA:v.frontB;
+  // Pace continuously varies without the old top-end saturation at a single movement distance.
+  const step=.031*(.10*gap+.90*gap**1.55)*(.62+.38*mob/1.65)*clamp(front/.85,.12,1)*m.move;
+  return {sign,step:clamp(step,0,.031),score,occupied}
+ }
+ function atlasAutoFlags(w){return [!!w.auto?.[w.a]&&country(w.a)?.mode!=='정지',!!w.auto?.[w.b]&&country(w.b)?.mode!=='정지']}
+ function sectorModel(w,l,groupIndex){
+  const {count,len,closed,spacing,centers,locate,slot}=atlasSectorLayout(l),members=new Map();
+  const cell=()=>({forces:emptyForce(),guard:0,anti:0,fire:0,weight:0,supply:0});
+  const cells=centers.map(()=>({[w.a]:cell(),[w.b]:cell()}));
+  const roster=groupIndex?groupIndex.get(l.id)||[]:S.companyGroups;
+  for(const g of roster){
+   if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type]||g.eliminated||g.surrendered)continue;
+   const active=g.active??personnelSize[g.type];if(!(active>0))continue;
+   const role=g.role||branchRole[g.type]||'line',support=role==='guard'||role==='reserve'||role==='fire';
+   const hit=locate(g.p);if(!hit||hit.d>(support?.22:.115))continue;
+   const x=clamp(hit.t,0,1)*count-.5,primary=slot(Math.round(x));members.set(g,primary);
+   const lo=Math.floor(x),r=x-lo,weights=new Map([[primary,.72]]);
+   for(const [k,v] of [[slot(lo),.28*(1-r)],[slot(lo+1),.28*r]])weights.set(k,(weights.get(k)||0)+v);
+   const supply=clamp(g.supply??1,0,1),strength=clamp(active/personnelSize[g.type],0,1)*(.35+.65*supply)*clamp(1-hit.d/(support?.44:.25),.45,1);
+   for(const [i,weight] of weights){
+    const c=cells[i][g.owner],value=strength*weight,base=value*branchProfile[g.type].power*(w.power?.[g.owner]??100)/300;
+    c.weight+=value;c.supply+=value*supply;
+    if(role==='guard'||role==='reserve'){c.guard+=base;if(g.type==='td'||g.type==='at')c.anti+=value}
+    else if(role==='fire'){if(g.fireDay===S.time)c.fire+=base}
+    else c.forces[g.type]+=value;
+   }
+  }
+  const pocket=gamePocketSide(w,l),values=cells.map((row,i)=>{
+   const a=row[w.a],b=row[w.b],fa=a.forces,fb=b.forces,p=centers[i],terrain=gameTerrain(p),cityKey=terrain.city?.id;
+   return {a:forcePower(w,w.a,fa),b:forcePower(w,w.b,fb),guardA:a.guard,guardB:b.guard,fireA:a.fire,fireB:b.fire,scoutA:fa.recon,scoutB:fb.recon,antiA:a.anti,antiB:b.anti,armorA:fa.lt+fa.armor+fa.ht,armorB:fb.lt+fb.armor+fb.ht,terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:pocket===w.a?1:pocket===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(fa),frontB:frontlineCount(fb),mobA:mobility(fa),mobB:mobility(fb),specialA:fa.mountain/Math.max(.01,frontlineCount(fa)),specialB:fb.mountain/Math.max(.01,frontlineCount(fb)),supplyA:a.weight?a.supply/a.weight:1,supplyB:b.weight?b.supply/b.weight:1,p}
+  });
+  const flags=atlasAutoFlags(w),decisions=values.map(v=>sectorDecision(v,...flags)),idx=t=>slot(Math.round(clamp(t,0,1)*count-.5));return {count,len,closed,values,members,centers,decisions,at:t=>values[idx(t)],decisionAt:t=>decisions[idx(t)]}
+ }
+ // Shared daily snapshot means casualty, siege, and area decisions see the same cells.
+ function atlasDailySectors(w,lines){
+  const index=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=index.get(g.line);if(!row)index.set(g.line,row=[]);row.push(g)}
+  const models=new Map();for(const l of lines)if(l.p.length>=2)models.set(l.id,sectorModel(w,l,index));
+  return {index,models}
+ }
+ function atlasSectorReport(w,lines,models){
+  const totals=[0,0,0,0,0,0],rows=[];
+  for(const l of lines){const m=models.get(l.id);if(!m)continue;const bins=[0,0,0,0,0,0],cells=m.decisions.map((d,i)=>{
+   const score=clamp(Math.round(d.score*100),-100,100),tier=!d.occupied?5:score>=50?0:score>=12?1:score<=-50?4:score<=-12?3:2;
+   bins[tier]++;totals[tier]++;
+   return [score,Math.round(d.step*1e5),d.sign,tier,...m.centers[i].map(x=>Math.round(x*1e4)/1e4)]
+  });rows.push({id:l.id,p:m.centers[Math.floor(m.count/2)],bins,cells,closed:!!l.closed})}
+  return {day:w.days,totals,rows}
  }
  function updateGameSieges(w,model){
   w.sieges??={};w.defenseStats??={city:0,river:0,mountain:0,held:0,defensive:0};
   for(const v of model.values){
    if(v.terrain.river)w.defenseStats.river++;if(v.terrain.mountain)w.defenseStats.mountain++;
-   const d=sectorDecision(v,w.auto[w.a],w.auto[w.b]);if(!d.sign)w.defenseStats.held++;if((v.terrain.city||v.terrain.river||v.terrain.mountain||v.terrain.fort)&&v.a>0&&v.b>0)w.defenseStats.defensive++;
+   const d=sectorDecision(v,...atlasAutoFlags(w));if(!d.sign)w.defenseStats.held++;if((v.terrain.city||v.terrain.river||v.terrain.mountain||v.terrain.fort)&&v.a>0&&v.b>0)w.defenseStats.defensive++;
    const fort=v.terrain.fort;if(fort&&fort.lastBattle!==S.time&&v.fortSide){const attacker=-v.fortSide,enabled=w.auto[attacker===1?w.a:w.b],m=gameCombatModifiers(v,attacker);if(enabled&&m.pressure>-.22&&(attacker===1?v.frontA:v.frontB)>.001){fort.lastBattle=S.time;fort.integrity=Math.max(0,fort.integrity-(.015+.045*Math.max(0,m.pressure)));}}if(!v.cityKey)continue;w.defenseStats.city++;
    const c=v.terrain.city,owner=rawControl(c.p);if(owner!==w.a&&owner!==w.b)continue;
    const defending=owner===w.a?1:-1,attacking=-defending,m=gameCombatModifiers(v,attacking),enabled=w.auto[attacking===1?w.a:w.b];
@@ -9101,13 +9171,13 @@ function automaticArmyPreset(id,exclude=null,defending=false){
  }
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const supported=atlasFrontSupport(w,l,batch?.groupIndex),next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
-  const candidates=new Map();const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
+  const candidates=new Map();const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),[autoA,autoB]=atlasAutoFlags(w),model=batch?.models?.get(l.id)||sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
   const lengths=[0];for(let i=1;i<old.length;i++)lengths.push(lengths[i-1]+dist(old[i-1],old[i]));
   const total=lengths[lengths.length-1]||1;
   for(let i=0;i<old.length;i++){
    if(closed&&i===old.length-1)continue;
    const p=old[i],span=Math.min(4,Math.max(1,Math.floor((old.length-1)/5))),left=closed?(i-span+old.length-1)%(old.length-1):Math.max(0,i-span),right=closed?(i+span)%(old.length-1):Math.min(old.length-1,i+span),n=normal(old[left],old[right]);
-   const v=model.at(lengths[i]/total),d=sectorDecision(v,autoA,autoB),order=active.find(o=>i>=o.first&&i<=o.last);
+   const v=model.at(lengths[i]/total),d=model.decisionAt?model.decisionAt(lengths[i]/total):sectorDecision(v,autoA,autoB),order=active.find(o=>i>=o.first&&i<=o.last);
    let side,goal,step;
    if(order){
     side=order.side;const sign=side===w.a?1:-1;
@@ -9176,7 +9246,7 @@ function automaticArmyPreset(id,exclude=null,defending=false){
     const a=union(subtract(oldA,pb),pa),b=working.domain?subtract(working.domain,a):union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
    S.occ.push(...patches);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
    for(const m of batch.moves){for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.next[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
-   return batch.moves.reduce((n,m)=>n+m.movement,0)
+   batch.appliedOwners=new Set(patches.map(p=>p.owner));return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
  // Ownership and its exact polygon contact line commit as one transaction.
@@ -9193,9 +9263,9 @@ function automaticArmyPreset(id,exclude=null,defending=false){
   }
   compactWar(w);return changed
  }
- const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);const stale=atlasValidateAssignments(w,lines);if(mobilizationDay(w,lines))continue;if(stale&&lines.length)syncAutoCompanies(w,false);gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=commitAndReconcile(w,batch,working,lines,entry?.box||beforeBox);if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w);
-  }}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+ const territoryCache=new WeakMap();function warTurn(){state();fortDay();moveCompanies();resolveCompanyOperations();assignCompanies();for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);const stale=atlasValidateAssignments(w,lines);if(mobilizationDay(w,lines)){delete w.sectorReport;continue;}if(stale&&lines.length)syncAutoCompanies(w,false);gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);const daily=atlasDailySectors(w,lines);w.sectorReport=atlasSectorReport(w,lines,daily.models);personnelDay(w,lines,daily);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
+const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex:daily.index,models:daily.models};for(const l of lines)advance(w,l,working,null,batch);w.stats.changes=commitAndReconcile(w,batch,working,lines,entry?.box||beforeBox);if(w.stats.changes&&batch.appliedOwners&&w.sectorReport){const rows=new Map(w.sectorReport.rows.map(r=>[r.id,r]));for(const m of batch.moves){const r=rows.get(m.l.id);if(!r)continue;r.strokes=[0,0];for(const q of m.strokes)if(batch.appliedOwners.has(q.owner))r.strokes[q.owner===w.a?0:1]++}}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w);
+  }}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 국지 전선 변화 · '+(w.sectorReport?.rows||[]).reduce((n,r)=>n+(r.strokes?.[0]||0),0)+' / '+(w.sectorReport?.rows||[]).reduce((n,r)=>n+(r.strokes?.[1]||0),0)+' 공세 획',terrain:'다각형 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
  tick=function(){const f=refresh;refresh=()=>{};try{legacyTick();warTurn();window.atlasEconomyDay?.()}finally{refresh=f}updateClock();const panel=$('right');if(W>720||panel.classList.contains?.('open')||!speed)renderInfo();draw()};$('step').onclick=tick;
  function operation(){const w=currentWar();if(!w?.active){toast('먼저 전쟁을 시작하세요.');return}if(w.mobilization?.phase==='assembly'){toast('병력 집결이 끝난 뒤 명령을 지정하세요.');return}if(!ensure(w).length){toast('자동 접경 전선이 없습니다.');return}selectedWar=w.id;speed=0;updateClock();setTool('waroffense')}
  setTool=function(t){legacySet(t);pending=null;if(t!=='wardeclare'){declareFrom=null;declareTargets.clear()}if(t==='unit')$('hint').textContent='아군 영토 터치 → 독립 중대 생성';if(['companymove','companyline','companyop'].includes(t))$('hint').textContent=t==='companyline'?'배치할 선을 여러 점으로 그리고 확정':'이동할 지점을 순서대로 터치하고 확정';if(t==='companyselect')$('hint').textContent='지도에서 중대 선택 · 다시 터치하면 해제';if(t==='wardeclare'){$('hint').textContent='지도에서 상대국 선택 → 선전포고 확정';$('finish').disabled=true}if(t==='waroffense'){$('hint').textContent='1. 현재 전선의 시작과 끝 지점을 터치하세요.';$('finish').disabled=true}};
@@ -9519,22 +9589,36 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
   ctx.restore()
  }
 
+ let atlasSectorChoice=new Map();
+ const atlasSectorColors=['#69b99b','#477d69','#76818b','#a96a57','#e48872','#293842'];
+ function atlasSectorHTML(w,actor){
+  const r=w.sectorReport;if(!r?.rows?.length)return '<h3>국지 전황 / SECTORS</h3><small>집결 완료 후 하루 진행하면 각 구간의 독립 전투 판정이 표시됩니다.</small>';
+  const reversed=actor===w.b,orient=t=>t===5?5:reversed?4-t:t,labels=['아군 대우세','아군 우세','교착','상대 우세','상대 대우세','미접촉'];
+  const totals=r.totals.map((_,i)=>r.totals[orient(i)]),choice=atlasSectorChoice.get(w.id)||{line:0,cell:0},li=clamp(choice.line,0,r.rows.length-1),row=r.rows[li],ci=clamp(choice.cell,0,row.cells.length-1),cell=row.cells[ci],score=cell[0]*(reversed?-1:1),sign=cell[2]*(reversed?-1:1),tier=orient(cell[3]);
+  const summary=totals.map((n,i)=>'<div class="row" style="justify-content:space-between"><span><i style="display:inline-block;width:9px;height:9px;margin-right:6px;background:'+atlasSectorColors[i]+'"></i>'+labels[i]+'</span><b>'+num(n)+'</b></div>').join('');
+  const strip=row.cells.map((c,i)=>'<span data-atlas-sector="'+i+'" title="'+esc(labels[orient(c[3])]+' · '+(c[0]*(reversed?-1:1)))+'" style="flex:1 0 7px;min-width:7px;height:22px;background:'+atlasSectorColors[orient(c[3])]+';cursor:pointer;'+(i===ci?'outline:2px solid #f7f0d9;outline-offset:-2px;':'')+'"></span>').join('');
+  return '<h3>국지 전황 / SECTORS</h3><small>제 '+r.day+'일 판정 · '+num(totals.reduce((a,b)=>a+b,0))+'개 구간 · 우세 점수는 게임 판정이며 승률이 아닙니다.</small><div style="padding:8px 0;display:grid;gap:4px">'+summary+'</div><div class="field"><label>전선별 상세</label><select id="atlas-sector-line">'+r.rows.map((v,i)=>'<option value="'+i+'" '+(i===li?'selected':'')+'>전선 '+(i+1)+(v.closed?' · 고립':'')+' / '+v.cells.length+'구간</option>').join('')+'</select></div><div style="display:flex;gap:1px;overflow-x:auto;padding:4px 0;touch-action:pan-x">'+strip+'</div><small>색 구간을 선택해 상세 판정을 확인하세요.</small><div class="item"><b>구간 '+(ci+1)+' / '+row.cells.length+' · '+labels[tier]+'</b><div class="statgrid">'+stat('아군 우세 점수',score>0?'+'+score:String(score))+stat('예상 이동 방향',sign===1?'아군 진격':sign===-1?'상대 진격':'정지')+stat('게임 진격 지수',Math.round(cell[1]/31)+'/100')+stat('전선 공세 획 (아군/상대)',(row.strokes?.[reversed?1:0]||0)+' / '+(row.strokes?.[reversed?0:1]||0))+'</div>'+button('atlas-sector-jump','지도 위치 보기')+'</div>'
+ }
  function battlePanel(){const w=currentWar(),ws=S.wars.filter(w=>countriesOf(w).includes(actor));let h='<h3>WAR COMMAND / 전쟁 지휘</h3><div class="grid">'+button('declare-war','⚑ 지도 선전포고','primary')+button('major-offensive','⌁ 대규모 공세')+button('declare-search','국가 검색')+button('war-recruit','＋ 중대 생성 및 투입','primary')+button('war-reserve','예비대 투입')+button('war-scale','국가 규모 편제 적용')+'</div>';
   if(ws.length)h+='<div class="field"><label>전쟁 선택</label><select id="war-select">'+options(ws.map(w=>({id:w.id,name:name(w.a===actor?w.b:w.a)+(w.active?' · 전쟁 중':' · 휴전')})),w?.id)+'</select></div>';
-  if(w){const enemy=w.a===actor?w.b:w.a,activeOrders=w.orders.filter(o=>o.side===actor);h+='<h2>'+esc(name(actor))+' / '+esc(name(enemy))+'</h2><small>'+esc(w.start)+' · '+(w.active?'전쟁 중':'휴전')+' · '+w.days+'일</small><div class="statgrid">'+stat('활성 전선',w.stats.front)+stat('최근 이동 지점',w.stats.changes)+stat('비정상 전선 도형 차단',num(w.rejectedGeometry||0))+stat('아군 전선 변화',w.taken[actor]||0)+stat('상대 전선 변화',w.taken[enemy]||0)+stat('고립 포위망',w.topology?.pockets||0)+stat('연결 전선',w.topology?.open??w.stats.front)+'</div>'+(w.mobilization?.phase==='assembly'?'<div class="item"><b>병력 집결 · '+w.mobilization.day+'일 경과</b><small> · 기간 제한 없음 · 모든 목표 중대 도착 시 완료</small><progress max="'+Math.max(1,totalForce(w.mobilization.targets[w.a])+totalForce(w.mobilization.targets[w.b]))+'" value="'+S.companyGroups.filter(g=>g.autoWar===w.id&&!g.transferPending&&!g.unplaced&&!g.eliminated&&g.active>0&&g.line).length+'" style="width:100%"></progress></div>':'')+'<h3>지형 · 공성 / DEFENSE</h3><div class="statgrid">'+stat('도시 구간',w.defenseStats?.city||0)+stat('하천 구간',w.defenseStats?.river||0)+stat('산악 구간',w.defenseStats?.mountain||0)+stat('교착 구간',w.defenseStats?.held||0)+stat('지형 방어 구간',w.defenseStats?.defensive||0)+stat('포위 병력',num(w.pocketStats?.trapped||0)) +stat('포위 당일 손실',num(w.pocketStats?.loss||0))+stat('소형 포위 정리',num(w.minorPockets||0))+stat('항복 인원',num(w.surrendered||0))+'</div>'+Object.values(w.sieges||{}).filter(r=>r.last>=w.days-1).map(r=>'<div class="item"><b>'+esc(r.name)+'</b><small> · '+r.days+'일 · 공성 '+Math.round(r.progress*100)+'%</small><progress max="1" value="'+r.progress+'" style="width:100%"></progress></div>').join('')+(w.cityEvents?.length?'<h3>도시 점령 기록</h3>'+w.cityEvents.slice(0,8).map(e=>'<div class="item"><b>'+esc(e.name)+'</b><small> · '+esc(name(e.from))+' → '+esc(name(e.to))+'</small></div>').join(''):'')+'<h3>중대 편제 / COMPANIES</h3>'+forceHTML(w,actor,'force-own-')+forceHTML(w,enemy,'force-enemy-')+field('아군 전쟁 강도 (게임 값)','war-power',w.power[actor])+field('상대 전쟁 강도 (게임 값)','war-enemy-power',w.power[enemy])+'<div class="grid">'+button('war-auto',w.auto[actor]?'자동 공세 끄기':'자동 공세 켜기')+button('war-peace','휴전 / 현 판도 유지')+'</div><h3 style="margin-top:15px">대규모 공세 설정</h3>' + '<small>현재 전선의 양 끝을 선택한 뒤 목표 전선을 그리세요. 해당 구간은 목표선 도달 시 정지하고 다른 구간은 자동 진행합니다.</small>'+activeOrders.map(o=>'<div class="item"><b>'+(o.status==='reached'?'목표 도달':'목표선 공세')+'</b><small> · '+Math.round(o.progress*100)+'%</small><button data-cancel-order="'+esc(o.id)+'">취소</button></div>').join('');
+  if(w){const enemy=w.a===actor?w.b:w.a,activeOrders=w.orders.filter(o=>o.side===actor);h+=atlasMilitaryProfileHTML(actor)+atlasMilitaryProfileHTML(enemy)+'<h2>'+esc(name(actor))+' / '+esc(name(enemy))+'</h2><small>'+esc(w.start)+' · '+(w.active?'전쟁 중':'휴전')+' · '+w.days+'일</small><div class="statgrid">'+stat('활성 전선',w.stats.front)+stat('최근 이동 지점',w.stats.changes)+stat('비정상 전선 도형 차단',num(w.rejectedGeometry||0))+stat('아군 전선 변화',w.taken[actor]||0)+stat('상대 전선 변화',w.taken[enemy]||0)+stat('고립 포위망',w.topology?.pockets||0)+stat('연결 전선',w.topology?.open??w.stats.front)+'</div>'+atlasSectorHTML(w,actor)+(w.mobilization?.phase==='assembly'?'<div class="item"><b>병력 집결 · '+w.mobilization.day+'일 경과</b><small> · 기간 제한 없음 · 모든 목표 중대 도착 시 완료</small><progress max="'+Math.max(1,totalForce(w.mobilization.targets[w.a])+totalForce(w.mobilization.targets[w.b]))+'" value="'+S.companyGroups.filter(g=>g.autoWar===w.id&&!g.transferPending&&!g.unplaced&&!g.eliminated&&g.active>0&&g.line).length+'" style="width:100%"></progress></div>':'')+'<h3>지형 · 공성 / DEFENSE</h3><div class="statgrid">'+stat('도시 구간',w.defenseStats?.city||0)+stat('하천 구간',w.defenseStats?.river||0)+stat('산악 구간',w.defenseStats?.mountain||0)+stat('교착 구간',w.defenseStats?.held||0)+stat('지형 방어 구간',w.defenseStats?.defensive||0)+stat('포위 병력',num(w.pocketStats?.trapped||0)) +stat('포위 당일 손실',num(w.pocketStats?.loss||0))+stat('소형 포위 정리',num(w.minorPockets||0))+stat('항복 인원',num(w.surrendered||0))+'</div>'+Object.values(w.sieges||{}).filter(r=>r.last>=w.days-1).map(r=>'<div class="item"><b>'+esc(r.name)+'</b><small> · '+r.days+'일 · 공성 '+Math.round(r.progress*100)+'%</small><progress max="1" value="'+r.progress+'" style="width:100%"></progress></div>').join('')+(w.cityEvents?.length?'<h3>도시 점령 기록</h3>'+w.cityEvents.slice(0,8).map(e=>'<div class="item"><b>'+esc(e.name)+'</b><small> · '+esc(name(e.from))+' → '+esc(name(e.to))+'</small></div>').join(''):'')+'<h3>중대 편제 / COMPANIES</h3>'+forceHTML(w,actor,'force-own-')+forceHTML(w,enemy,'force-enemy-')+field('아군 전쟁 강도 (게임 값)','war-power',w.power[actor])+field('상대 전쟁 강도 (게임 값)','war-enemy-power',w.power[enemy])+'<div class="grid">'+button('war-auto',w.auto[actor]?'자동 공세 끄기':'자동 공세 켜기')+button('war-peace','휴전 / 현 판도 유지')+'</div><h3 style="margin-top:15px">대규모 공세 설정</h3>' + '<small>현재 전선의 양 끝을 선택한 뒤 목표 전선을 그리세요. 해당 구간은 목표선 도달 시 정지하고 다른 구간은 자동 진행합니다.</small>'+activeOrders.map(o=>'<div class="item"><b>'+(o.status==='reached'?'목표 도달':'목표선 공세')+'</b><small> · '+Math.round(o.progress*100)+'%</small><button data-cancel-order="'+esc(o.id)+'">취소</button></div>').join('');
   }else h+='<p class="muted">국가를 선택한 뒤 선전포고하세요. 직접 전선을 그릴 필요가 없습니다.</p>';
   if(w){const stats=atlasCommandSummary(w),r=stats[actor];if(r)h+='<h3 style="margin-top:15px">지휘 상태 / COMMAND STATUS</h3><div class="statgrid">'+stat('실제 중대',num(r.total))+stat('자동 배속',num(r.assigned))+stat('수송 대기·이동',num(r.transport))+stat('배치 대기',num(r.waiting))+stat('재배치 작업',num(r.job))+stat('방어 구간',num(w.coverageStats?.[actor]?.slots||0))+stat('미배치 방어 구간',num(w.coverageStats?.[actor]?.empty||0))+stat('적 우세 위험 구간',num(w.coverageStats?.[actor]?.threatened||0))+stat('수동 명령·정지',num(r.manual))+stat('고립 상태',num(r.isolated))+stat('잘못된 배속',num(r.invalid))+'</div><small>중대 상태는 현재 게임 객체 기준이며, 고립·재배치 수치는 다른 상태와 중복될 수 있습니다.</small>'}
   const e=document.createElement('div');e.className='section war-command';e.innerHTML=h;$('info').prepend(e);
   bind('declare-war',declare);bind('declare-search',declareList);bind('major-offensive',operation);bind('war-recruit',()=>recruitmentDialog(null,true));bind('war-reserve',()=>recruitmentDialog(null,true,reserveCompanies(actor)));
   change('war-select',v=>{selectedWar=v;refresh()});
-  if(w){bind('war-scale',()=>{if(!w.active||!confirm('양측 자동 편제를 국가 규모 기준으로 재설정할까요? 기존 자동 편제 수가 변경됩니다.'))return;snapshot();for(const side of [w.a,w.b]){const f=automaticArmyPreset(side,w.id,side===w.b);if(w.mobilization?.phase==='assembly'){w.mobilization.targets[side]=f;w.forces[side]=mobilizedForces(f,w.mobilization.day)}else w.forces[side]=f}syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w);frontLabelCache=null;refresh()});for(const [prefix,side] of [['force-own-',actor],['force-enemy-',w.a===actor?w.b:w.a]])for(const [key] of forceTypes)change(prefix+key,v=>{snapshot();const n=clamp(Math.floor(Number(v)||0),0,AUTO_COMPANY_LIMIT);if(w.mobilization?.phase==='assembly'){w.mobilization.targets[side][key]=n;w.forces[side]=mobilizedForces(w.mobilization.targets[side],w.mobilization.day)}else w.forces[side][key]=n;syncAutoCompanies(w);for(const s of [w.a,w.b])personnelSync(w,s);updateCompanyStrength(w);frontLabelCache=null;refresh()});for(const [id,side] of [['war-power',actor],['war-enemy-power',w.a===actor?w.b:w.a]])change(id,v=>{snapshot();w.power[side]=clamp(Number(v)||100,1,1000);refresh()});
+  if(w){
+   change('atlas-sector-line',v=>{atlasSectorChoice.set(w.id,{line:Number(v)||0,cell:0});renderInfo()});
+   e.querySelectorAll('[data-atlas-sector]').forEach(el=>el.onclick=()=>{const c=atlasSectorChoice.get(w.id)||{line:0};atlasSectorChoice.set(w.id,{line:c.line,cell:Number(el.dataset.atlasSector)||0});renderInfo()});
+   bind('atlas-sector-jump',()=>{const c=atlasSectorChoice.get(w.id)||{line:0,cell:0},rows=w.sectorReport?.rows;if(!rows?.length)return;const row=rows[clamp(c.line,0,rows.length-1)],cell=row.cells[clamp(c.cell,0,row.cells.length-1)],p=cell.length>=6?[cell[4],cell[5]]:row.p;view.lon=p[0];view.lat=p[1];view.z=Math.max(view.z,65);draw()});
+   bind('war-scale',()=>{if(!w.active||!confirm('양측 자동 편제를 국가 규모 기준으로 재설정할까요? 기존 자동 편제 수가 변경됩니다.'))return;snapshot();for(const side of [w.a,w.b]){const f=automaticArmyPreset(side,w.id,side===w.b);if(w.mobilization?.phase==='assembly'){w.mobilization.targets[side]=f;w.forces[side]=mobilizedForces(f,w.mobilization.day)}else w.forces[side]=f}syncAutoCompanies(w);for(const side of [w.a,w.b])personnelSync(w,side);updateCompanyStrength(w);frontLabelCache=null;refresh()});for(const [prefix,side] of [['force-own-',actor],['force-enemy-',w.a===actor?w.b:w.a]])for(const [key] of forceTypes)change(prefix+key,v=>{snapshot();const n=clamp(Math.floor(Number(v)||0),0,AUTO_COMPANY_LIMIT);if(w.mobilization?.phase==='assembly'){w.mobilization.targets[side][key]=n;w.forces[side]=mobilizedForces(w.mobilization.targets[side],w.mobilization.day)}else w.forces[side][key]=n;syncAutoCompanies(w);for(const s of [w.a,w.b])personnelSync(w,s);updateCompanyStrength(w);frontLabelCache=null;refresh()});for(const [id,side] of [['war-power',actor],['war-enemy-power',w.a===actor?w.b:w.a]])change(id,v=>{snapshot();w.power[side]=clamp(Number(v)||100,1,1000);refresh()});
    
    bind('war-auto',()=>{if(!w.active)return;snapshot();w.auto[actor]=!w.auto[actor];refresh()});
    bind('war-peace',()=>{if(!w.active||!confirm('현재 실효 지배 상태에서 휴전할까요?'))return;snapshot();w.active=false;w.orders=[];gamePeaceCleanup(true,w);rebalanceGameNation(w.a);rebalanceGameNation(w.b);assignCompanies();log('휴전',name(w.a)+' / '+name(w.b),'전쟁');refresh()});
    e.querySelectorAll('[data-cancel-order]').forEach(b=>b.onclick=()=>{snapshot();w.orders=w.orders.filter(o=>o.id!==b.dataset.cancelOrder);refresh()});
   }
  }
- renderInfo=function(){legacyRender();state();if(tab==='unit'){if(!S.units.some(u=>u.owner===actor))$('info').innerHTML='';companyPanel()}else if(tab==='front'){if(!S.fronts.some(f=>f.owner===actor))$('info').innerHTML='';battlePanel();fortPanel()}else if(tab==='nation'){const e=document.createElement('div');e.className='section';e.innerHTML='<h3>전쟁 · 외교</h3><div class="grid">'+button('nation-declare','⚑ 지도 선전포고','primary')+button('nation-wars','전쟁 지휘')+button('nation-search','국가 검색')+button('nation-recruit','＋ 중대 생성','primary')+'</div>';$('info').prepend(e);bind('nation-declare',declare);bind('nation-search',declareList);bind('nation-wars',()=>selectTab('front'));bind('nation-recruit',()=>recruitmentDialog());bind('war',declare);fortPanel()}};
+ renderInfo=function(){legacyRender();state();if(tab==='unit'){if(!S.units.some(u=>u.owner===actor))$('info').innerHTML='';companyPanel()}else if(tab==='front'){if(!S.fronts.some(f=>f.owner===actor))$('info').innerHTML='';battlePanel();fortPanel()}else if(tab==='nation'){const e=document.createElement('div');e.className='section';e.innerHTML='<h3>전쟁 · 외교</h3>'+atlasMilitaryProfileHTML(actor)+'<div class="grid">'+button('nation-declare','⚑ 지도 선전포고','primary')+button('nation-wars','전쟁 지휘')+button('nation-search','국가 검색')+button('nation-recruit','＋ 중대 생성','primary')+'</div>';$('info').prepend(e);bind('nation-declare',declare);bind('nation-search',declareList);bind('nation-wars',()=>selectTab('front'));bind('nation-recruit',()=>recruitmentDialog());bind('war',declare);fortPanel()}};
  document.querySelectorAll('[data-tool="front"],[data-tool="retreat"],[data-tool="frontcurve"],[data-tool="retreatcurve"]').forEach(b=>{b.textContent='수동 '+b.textContent;b.classList.add('legacy-front-tool')});const toolButton=document.createElement('button');toolButton.textContent='⚑ 지도 선전포고';toolButton.onclick=declare;$('tools').prepend(toolButton);
  const createBtn=document.querySelector('[data-tool="unit"]');if(createBtn)createBtn.textContent='＋ 중대 생성';const opButton=document.createElement('button');opButton.textContent='⌁ 대규모 공세';opButton.onclick=operation;$('tools').prepend(opButton);
 
@@ -9685,7 +9769,7 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  // A real UI/viewport redraw takes precedence over playback; automatic frame rendering does not call draw().
  const ordinary=draw;draw=function(){if(current){if(current.camera===camera()&&current.world===S&&tool==='select'&&!fingers.size&&!window.atlasNavigating)return;finish(false)}ordinary()};
 })();
-;(()=>{const build='6.26.0';window.atlasEngineBuild=build;window.atlasBuild='6.26.0';const brand=document.querySelector('.brand small');if(brand)brand.textContent='WORLD HISTORY SANDBOX / '+window.atlasBuild;if(typeof Worker!=='function'){const badge=document.createElement('span');badge.id='worker-status';badge.textContent='호환 계산 모드';document.querySelector('.footer')?.append(badge);return}const syncTick=tick,oldSnapshot=snapshot;let worker=null,ready=false,epoch=0,workerEpoch=-1,sequence=0,inFlight=null,geo=null,world=null,disabled=false,manual=false,lastPanel=0,queuedResult=null,averageMs=0;
+;(()=>{const build='6.27.0';window.atlasEngineBuild=build;window.atlasBuild='6.27.0';const brand=document.querySelector('.brand small');if(brand)brand.textContent='WORLD HISTORY SANDBOX / '+window.atlasBuild;if(typeof Worker!=='function'){const badge=document.createElement('span');badge.id='worker-status';badge.textContent='호환 계산 모드';document.querySelector('.footer')?.append(badge);return}const syncTick=tick,oldSnapshot=snapshot;let worker=null,ready=false,epoch=0,workerEpoch=-1,sequence=0,inFlight=null,geo=null,world=null,disabled=false,manual=false,lastPanel=0,queuedResult=null,averageMs=0;
 const status=document.createElement('span');status.id='worker-status';status.textContent='계산 엔진 연결 중';document.querySelector('.footer')?.append(status);
 function invalidate(){epoch++;workerEpoch=-1;window.atlasAnimation?.finish();}
 snapshot=function(){invalidate();oldSnapshot()};
