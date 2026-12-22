@@ -8147,7 +8147,7 @@ const clip=vectorClip;
     const component=(!g||!g.frontAnchor)&&!g?.atlasCoverageJob&&i<closedComponents.length?closedComponents[(i+kidx)%closedComponents.length]:null;
     if(component){l=component;t=(.19+kidx*.37)%1}
     let p=sample(l.p,t),n=normal(sample(l.p,Math.max(0,t-.006)),sample(l.p,Math.min(1,t+.006)));
-    const duty=gameCompanyRole(k,i),withdrawing=w.stance?.[side]==='withdraw',baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
+    const duty=gameCompanyRole(k,i),withdrawing=(g?.supply??1)<.25,baseLane=.021+(kidx%4)*.012+Math.floor(kidx/4)*.006+(i%3)*.003,lane=(duty.role==='fire'?baseLane+.055:duty.layer?baseLane+duty.layer*.045:baseLane)+(withdrawing?.035:0);
     // Existing formations keep their own local anchor. They do not re-sort along the entire front every day.
     if(g&&(!g.transferPending||g.frontAnchor)&&(!g.unplaced||g.deployAnchor)){
      const trapped=g.isolated&&byLine.get(g.pocketLine);
@@ -8255,25 +8255,22 @@ function personnelSync(w,side){
  }
 
  // Only companies in opposed front sectors take daily battle casualties.
-function atlasBattleCasualties(w,lines){
- const byLine=new Map();
+function atlasBattleCasualties(w,lines,daily){
+ const byLine=daily?.index||new Map();
+ if(!daily){
  for(const g of S.companyGroups){
   if(g.war!==w.id||!g.line||g.unplaced||g.transferPending||g.eliminated||g.surrendered||!(g.active>0))continue;
   if(!byLine.has(g.line))byLine.set(g.line,[]);
   byLine.get(g.line).push(g);
- }
+ }}
  for(const l of lines){
   const roster=byLine.get(l.id);if(!roster?.length)continue;
-  const model=sectorModel(w,l,byLine);
-  const centers=Array.from({length:model.count},(_,i)=>sample(l.p,(i+.5)/model.count));
+  const model=daily?.models.get(l.id)||sectorModel(w,l,byLine);
   for(const g of roster){
-   const r=w.personnel?.[g.owner]?.[g.type];if(!r)continue;
-   let idx=0,best=Infinity;
-   for(let i=0;i<centers.length;i++){const d=(g.p[0]-centers[i][0])**2+(g.p[1]-centers[i][1])**2;if(d<best){best=d;idx=i}}
-   if(best>.04)continue;
-   const v=model.values[idx],mine=g.owner===w.a?v.a:v.b,enemy=g.owner===w.a?v.b:v.a;
-   if(enemy<.045||mine+enemy<.1)continue;
-   const attacking=sectorDecision(v,w.auto[w.a],w.auto[w.b]).sign===(g.owner===w.a?1:-1);
+   const r=w.personnel?.[g.owner]?.[g.type],idx=model.members.get(g);if(!r||idx==null||g.eliminated||g.surrendered||!(g.active>0))continue;
+   const v=model.values[idx],A=g.owner===w.a,mine=A?v.a+v.guardA:v.b+v.guardB,enemy=A?v.b+v.guardB:v.a+v.guardA;
+   if(enemy<.012||mine+enemy<.035)continue;
+   const attacking=model.decisions[idx].sign===(A?1:-1);
    const role=g.role||branchRole[g.type]||'line',t=v.terrain||{};
    const exposure=role==='fire'?.23:role==='reserve'?.42:role==='guard'?.58:role==='screen'?.8:1;
    let rate=(.0011+.0019*clamp(enemy/Math.max(.08,mine),.18,3.2))*(attacking?1.22:.84)*exposure*(branchProfile[g.type]?.loss||1);
@@ -8292,7 +8289,7 @@ function atlasBattleCasualties(w,lines){
   }
  }
 }
-function personnelDay(w,lines){
+function personnelDay(w,lines,daily){
  for(const side of [w.a,w.b]){
   const rows=personnelSync(w,side),bank=atlasReserveBank(w,side);
   for(const [k] of forceTypes){
@@ -8303,7 +8300,7 @@ function personnelDay(w,lines){
    r.active+=arrivals;r.replaced+=arrivals;r.dailyReplaced=arrivals;
   }
  }
- atlasBattleCasualties(w,lines)
+ atlasBattleCasualties(w,lines,daily)
 }
 function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return f;const r={};for(const [k] of forceTypes){const p=rows[k];r[k]=(f[k]||0)*(p?.cap?p.active/p.cap:0)}return r}
 
@@ -8467,76 +8464,101 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
    g.active-=n;r.active-=n;r.lost+=n;r.dailyLost+=n;loss+=n;if(!g.active){g.eliminated=true;g.unplaced=true;g.order=null;g.line=null;g.transferPending=false;delete g.assemblyRoute}g.status=g.active?'포위 · 보급 단절':'전투 불능'
   }return {trapped,loss}
  }
- function gameCombatModifiers(v,attacker){
-  const t=v.terrain||{},defender=attacker===1?-1:1,attack=(attacker===1?v.a:v.b)*(1+Math.min(.5,(attacker===1?v.fireA:v.fireB)||0)+Math.min(.08,((attacker===1?v.scoutA:v.scoutB)||0)*.02)),defense=(attacker===1?v.b:v.a)+((attacker===1?v.guardB:v.guardA)||0)*.35;
-  const isolated=v.pocketSide===defender,attackIsolated=v.pocketSide===attacker;
-  let defenseBonus=1.12,move=1;defenseBonus*=1+Math.min(.18,.03*Math.min((attacker===1?v.antiB:v.antiA)||0,(attacker===1?v.armorA:v.armorB)||0));
-  if(t.river){defenseBonus*=1.35;move*=.65}
-  if(t.mountain){defenseBonus*=1.4;move*=.6}
-  if(t.city){defenseBonus*=1.55;move*=.5}
-  // An abstract siege meter reduces the city bonus over subsequent game days.
-  if(t.city)defenseBonus=1+(defenseBonus-1)*(1-clamp(v.siege||0,0,1)*.75);
-  const fort=t.fort;if(fort&&v.fortSide===defender){defenseBonus*=1+.22*fort.level*fort.integrity;move*=1/(1+.28*fort.level*fort.integrity)}const specialist=attacker===1?v.specialA:v.specialB;if(t.mountain&&specialist>0){defenseBonus=1+(defenseBonus-1)*(1-.25*specialist);move=Math.min(1,move*(1+.35*specialist))}
-  const a=attack*(attackIsolated?.80:1)*(isolated?1.15:1),b=defense*defenseBonus*(isolated?.80:1);
-  return {pressure:(a-b)/Math.max(.001,a+b),move,defenseBonus}
- }
-
- function sectorModel(w,l,groupIndex){
-  const line=l.p,len=Math.max(.001,lineLength(line)),count=clamp(Math.ceil(len/.24),1,100),closed=!!l.closed;
-  const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count));
-  const cells=centers.map(()=>({[w.a]:emptyForce(),[w.b]:emptyForce()})),guards=centers.map(()=>({[w.a]:0,[w.b]:0})),anti=centers.map(()=>({[w.a]:0,[w.b]:0})),fires=centers.map(()=>({[w.a]:0,[w.b]:0}));
-  for(const g of (groupIndex?groupIndex.get(l.id)||[]:S.companyGroups)){
-   if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type])continue;
-   const active=g.active??personnelSize[g.type];if(active<=0||g.eliminated||g.surrendered||g.order?.kind==='landing'&&!rawControl(g.p))continue;
-   const role=g.role||branchRole[g.type]||'line',anchor=(role==='guard'||role==='reserve'||role==='fire')&&g.frontAnchor&&dist(g.p,g.frontAnchor)<.20?g.frontAnchor:g.p;
-   let idx=0,best2=Infinity;for(let j=0;j<count;j++){const dx=anchor[0]-centers[j][0],dy=anchor[1]-centers[j][1],d=dx*dx+dy*dy;if(d<best2){idx=j;best2=d}}const best=Math.sqrt(best2);
-   const reach=Math.max(.12,len/count*.85);if(best>reach)continue;
-   const strength=active/personnelSize[g.type]*(.35+.65*(g.supply??1)),factor=clamp(1-best/(reach*2),.5,1);
-   if(role==='guard'||role==='reserve'){guards[idx][g.owner]+=strength*factor*branchProfile[g.type].power;if(g.type==='td'||g.type==='at')anti[idx][g.owner]+=strength*factor;continue}
-   if(role==='fire'){if(g.fireDay===S.time)fires[idx][g.owner]+=strength*factor*branchProfile[g.type].power;continue}
-   cells[idx][g.owner][g.type]+=strength*factor;
+ // Game-only local influence. Equal arc-length cells use a cached spatial index, never a global average.
+ const atlasSectorGeometry=new WeakMap();
+ function atlasSectorLayout(l){
+  const line=l.p,prior=atlasSectorGeometry.get(line);if(prior)return prior;
+  const len=Math.max(.001,lineLength(line)),count=clamp(Math.ceil(len/.13),1,640),closed=!!l.closed,spacing=len/count;
+  const centers=Array.from({length:count},(_,i)=>sample(line,(i+.5)/count)),size=.22,bins=new Map();let offset=0;
+  for(let i=1;i<line.length;i++){
+   const a=line[i-1],b=line[i],length=dist(a,b);if(length<1e-10)continue;
+   const e={a,b,offset,length};offset+=length;
+   for(let x=Math.floor((Math.min(a[0],b[0])-.24)/size);x<=Math.floor((Math.max(a[0],b[0])+.24)/size);x++)for(let y=Math.floor((Math.min(a[1],b[1])-.24)/size);y<=Math.floor((Math.max(a[1],b[1])+.24)/size);y++){const k=x+','+y;let row=bins.get(k);if(!row)bins.set(k,row=[]);row.push(e)}
   }
-  const values=cells.map((_,i)=>{
-   const f={[w.a]:emptyForce(),[w.b]:emptyForce()},def={[w.a]:0,[w.b]:0},counter={[w.a]:0,[w.b]:0},fire={[w.a]:0,[w.b]:0};
-   const neighborWeights=new Map([[i,1]]);
-   for(const j of [-1,1]){let k=i+j;if(closed)k=(k+count)%count;else if(k<0||k>=count)continue;if(!neighborWeights.has(k))neighborWeights.set(k,.42)}
-   for(const [k,weight] of neighborWeights){
-    for(const side of [w.a,w.b]){for(const [type] of forceTypes)f[side][type]+=cells[k][side][type]*weight;def[side]+=guards[k][side]*weight;counter[side]+=anti[k][side]*weight;fire[side]+=fires[k][side]*weight}
-   }
-   const a=forcePower(w,w.a,f[w.a]),b=forcePower(w,w.b,f[w.b]);
-   // A small persistent fictional sector resistance modifier, not day-by-day random winner selection.
-   const p=centers[i],bias=.12*Math.sin(p[0]*1.6+p[1]*1.1)+.07*Math.sin(p[1]*3.3-p[0]*.9);
-   const ratio=(a-b)/Math.max(.001,a+b),pressure=clamp(ratio+bias*(1-Math.abs(ratio)),-1,1);
-   const terrain=gameTerrain(p),cityKey=terrain.city?.id,side=gamePocketSide(w,l);return {a,b,pressure,guardA:def[w.a],guardB:def[w.b],fireA:fire[w.a],fireB:fire[w.b],scoutA:f[w.a].recon,scoutB:f[w.b].recon,antiA:counter[w.a],antiB:counter[w.b],armorA:f[w.a].lt+f[w.a].armor+f[w.a].ht,armorB:f[w.b].lt+f[w.b].armor+f[w.b].ht,withdrawA:w.stance?.[w.a]==='withdraw',withdrawB:w.stance?.[w.b]==='withdraw',terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:side===w.a?1:side===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(f[w.a]),frontB:frontlineCount(f[w.b]),mobA:mobility(f[w.a]),mobB:mobility(f[w.b]),specialA:f[w.a].mountain/Math.max(1,frontlineCount(f[w.a])),specialB:f[w.b].mountain/Math.max(1,frontlineCount(f[w.b]))}
-  });
-  for(let i=0;i<values.length;i++){
-    const left=values[closed?(i+count-1)%count:Math.max(0,i-1)],right=values[closed?(i+1)%count:Math.min(count-1,i+1)];
-    values[i].safeA=![left,right].some(n=>n.frontA<.12&&n.b>.12&&n.b>n.a*.75);
-    values[i].safeB=![left,right].some(n=>n.frontB<.12&&n.a>.12&&n.a>n.b*.75);
-   }
-   return {count,len,closed,values,at(t){
-   const x=clamp(t,0,1)*count-.5,i=Math.floor(x),r=x-i;
-   const get=k=>values[closed?(k+count)%count:clamp(k,0,count-1)];
-   const a=get(i),b=get(i+1),mix=k=>a[k]*(1-r)+b[k]*r;
-   const near=r<.5?a:b;return {...near,a:mix('a'),b:mix('b'),pressure:mix('pressure'),guardA:mix('guardA'),guardB:mix('guardB'),fireA:mix('fireA'),fireB:mix('fireB'),scoutA:mix('scoutA'),scoutB:mix('scoutB'),antiA:mix('antiA'),antiB:mix('antiB'),armorA:mix('armorA'),armorB:mix('armorB'),frontA:mix('frontA'),frontB:mix('frontB'),mobA:mix('mobA'),mobB:mix('mobB'),specialA:mix('specialA'),specialB:mix('specialB')}
-  }}
+  const locate=p=>{let best=null,bd=.24;for(const e of bins.get(Math.floor(p[0]/size)+','+Math.floor(p[1]/size))||[]){const q=projection(p,e.a,e.b);if(q.d<bd){bd=q.d;best={d:q.d,t:clamp((e.offset+e.length*q.t)/len,0,1)}}}return best};
+  const slot=i=>closed?(i%count+count)%count:clamp(i,0,count-1);
+  const layout={len,count,closed,spacing,centers,locate,slot};atlasSectorGeometry.set(line,layout);return layout
  }
-
+ function gameCombatModifiers(v,attacker){
+  const t=v.terrain||{},defender=-attacker,A=attacker===1,own=A?v.a:v.b,enemy=A?v.b:v.a,guardOwn=A?v.guardA:v.guardB,guardEnemy=A?v.guardB:v.guardA;
+  const supportOwn=A?v.fireA:v.fireB,supportEnemy=A?v.fireB:v.fireA,scout=A?v.scoutA:v.scoutB;
+  let attack=own*(1+Math.min(.22,(scout||0)*.045))+Math.min(own*.55,supportOwn||0)*.7;
+  let defense=enemy+(guardEnemy||0)*.8+Math.min((enemy+(guardEnemy||0))*.55,supportEnemy||0)*.55;
+  let defenseBonus=1.10,move=1;
+  defenseBonus*=1+Math.min(.22,.08*Math.min(A?v.antiB||0:v.antiA||0,A?v.armorA||0:v.armorB||0));
+  if(t.river){defenseBonus*=1.33;move*=.72}
+  if(t.mountain){defenseBonus*=1.38;move*=.65}
+  if(t.city){defenseBonus*=1.46;move*=.59;defenseBonus=1+(defenseBonus-1)*(1-clamp(v.siege||0,0,1)*.70)}
+  const fort=t.fort;if(fort&&v.fortSide===defender){defenseBonus*=1+.20*fort.level*fort.integrity;move/=1+.23*fort.level*fort.integrity}
+  const specialist=A?v.specialA:v.specialB;if(t.mountain&&specialist>0){defenseBonus=1+(defenseBonus-1)*(1-.25*specialist);move=Math.min(1,move*(1+.30*specialist))}
+  if(v.pocketSide===attacker)attack*=.82;if(v.pocketSide===defender)defense*=.86;
+  // Both sides use the same normalized rules, including defensive support and local readiness.
+  const supply=clamp((A?v.supplyA:v.supplyB)??1,0,1);attack*=.45+.55*supply;move*=.30+.70*supply;
+  defense*=defenseBonus;
+  return {pressure:(attack-defense)/Math.max(.001,attack+defense),move,defenseBonus,attack,defense}
+ }
  function sectorDecision(v,autoA,autoB){
-  if(v.a+v.b<=1e-9)return {sign:0,step:0};
-  // Compare the two abstract attack/defense outcomes instead of treating attack and defense equally.
-  const a=gameCombatModifiers(v,1),b=gameCombatModifiers(v,-1);
-  const sign=a.pressure>.07&&autoA&&v.frontA>.001&&(v.safeA!==false||v.pocketSide===-1)?1:b.pressure>.07&&autoB&&v.frontB>.001&&(v.safeB!==false||v.pocketSide===1)?-1:0;
-  if(!sign)return {sign:0,step:0,defense:true};
-  const m=sign===1?a:b,gap=clamp((m.pressure-.07)/.93,0,1),mob=sign===1?v.mobA:v.mobB,front=sign===1?v.frontA:v.frontB;
-  // Fictional game balance curve, independent of any actual military movement model.
-  const tempo=1+2*gap*gap;return {sign,step:(.004*gap+.040*gap*gap)*clamp(mob,.6,1.65)*clamp(front/1.2,.15,1)*m.move*tempo}
+  const a=gameCombatModifiers(v,1),b=gameCombatModifiers(v,-1),occupied=(v.a||0)+(v.b||0)+(v.guardA||0)+(v.guardB||0)>1e-8;
+  // Advantage is a signed game score, not a probability or a declared win.
+  const score=!occupied?0:clamp((a.pressure-b.pressure)/2,-1,1);
+  const canA=autoA&&v.frontA>.015&&(v.supplyA??1)>.04&&a.pressure>.055;
+  const canB=autoB&&v.frontB>.015&&(v.supplyB??1)>.04&&b.pressure>.055;
+  const sign=canA&&(!canB||a.pressure>b.pressure+.025)?1:canB&&(!canA||b.pressure>a.pressure+.025)?-1:0;
+  if(!sign)return {sign:0,step:0,score,occupied,defense:true};
+  const m=sign===1?a:b,gap=clamp((m.pressure-.055)/.945,0,1),mob=clamp(sign===1?v.mobA:v.mobB,.55,1.65),front=sign===1?v.frontA:v.frontB;
+  // Pace continuously varies without the old top-end saturation at a single movement distance.
+  const step=.031*(.10*gap+.90*gap**1.55)*(.62+.38*mob/1.65)*clamp(front/.85,.12,1)*m.move;
+  return {sign,step:clamp(step,0,.031),score,occupied}
+ }
+ function atlasAutoFlags(w){return [!!w.auto?.[w.a]&&country(w.a)?.mode!=='정지',!!w.auto?.[w.b]&&country(w.b)?.mode!=='정지']}
+ function sectorModel(w,l,groupIndex){
+  const {count,len,closed,spacing,centers,locate,slot}=atlasSectorLayout(l),members=new Map();
+  const cell=()=>({forces:emptyForce(),guard:0,anti:0,fire:0,weight:0,supply:0});
+  const cells=centers.map(()=>({[w.a]:cell(),[w.b]:cell()}));
+  const roster=groupIndex?groupIndex.get(l.id)||[]:S.companyGroups;
+  for(const g of roster){
+   if(g.transferPending||g.unplaced||g.war!==w.id||g.line!==l.id||(g.owner!==w.a&&g.owner!==w.b)||!branchProfile[g.type]||g.eliminated||g.surrendered)continue;
+   const active=g.active??personnelSize[g.type];if(!(active>0))continue;
+   const role=g.role||branchRole[g.type]||'line',support=role==='guard'||role==='reserve'||role==='fire';
+   const hit=locate(g.p);if(!hit||hit.d>(support?.22:.115))continue;
+   const x=clamp(hit.t,0,1)*count-.5,primary=slot(Math.round(x));members.set(g,primary);
+   const lo=Math.floor(x),r=x-lo,weights=new Map([[primary,.72]]);
+   for(const [k,v] of [[slot(lo),.28*(1-r)],[slot(lo+1),.28*r]])weights.set(k,(weights.get(k)||0)+v);
+   const supply=clamp(g.supply??1,0,1),strength=clamp(active/personnelSize[g.type],0,1)*(.35+.65*supply)*clamp(1-hit.d/(support?.44:.25),.45,1);
+   for(const [i,weight] of weights){
+    const c=cells[i][g.owner],value=strength*weight,base=value*branchProfile[g.type].power*(w.power?.[g.owner]??100)/300;
+    c.weight+=value;c.supply+=value*supply;
+    if(role==='guard'||role==='reserve'){c.guard+=base;if(g.type==='td'||g.type==='at')c.anti+=value}
+    else if(role==='fire'){if(g.fireDay===S.time)c.fire+=base}
+    else c.forces[g.type]+=value;
+   }
+  }
+  const pocket=gamePocketSide(w,l),values=cells.map((row,i)=>{
+   const a=row[w.a],b=row[w.b],fa=a.forces,fb=b.forces,p=centers[i],terrain=gameTerrain(p),cityKey=terrain.city?.id;
+   return {a:forcePower(w,w.a,fa),b:forcePower(w,w.b,fb),guardA:a.guard,guardB:b.guard,fireA:a.fire,fireB:b.fire,scoutA:fa.recon,scoutB:fb.recon,antiA:a.anti,antiB:b.anti,armorA:fa.lt+fa.armor+fa.ht,armorB:fb.lt+fb.armor+fb.ht,terrain,fortSide:terrain.fort?.owner===w.a?1:terrain.fort?.owner===w.b?-1:0,pocketSide:pocket===w.a?1:pocket===w.b?-1:0,siege:cityKey?(w.sieges?.[cityKey]?.progress||0):0,cityKey,frontA:frontlineCount(fa),frontB:frontlineCount(fb),mobA:mobility(fa),mobB:mobility(fb),specialA:fa.mountain/Math.max(.01,frontlineCount(fa)),specialB:fb.mountain/Math.max(.01,frontlineCount(fb)),supplyA:a.weight?a.supply/a.weight:1,supplyB:b.weight?b.supply/b.weight:1,p}
+  });
+  const flags=atlasAutoFlags(w),decisions=values.map(v=>sectorDecision(v,...flags)),idx=t=>slot(Math.round(clamp(t,0,1)*count-.5));return {count,len,closed,values,members,centers,decisions,at:t=>values[idx(t)],decisionAt:t=>decisions[idx(t)]}
+ }
+ // Shared daily snapshot means casualty, siege, and area decisions see the same cells.
+ function atlasDailySectors(w,lines){
+  const index=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=index.get(g.line);if(!row)index.set(g.line,row=[]);row.push(g)}
+  const models=new Map();for(const l of lines)if(l.p.length>=2)models.set(l.id,sectorModel(w,l,index));
+  return {index,models}
+ }
+ function atlasSectorReport(w,lines,models){
+  const totals=[0,0,0,0,0,0],rows=[];
+  for(const l of lines){const m=models.get(l.id);if(!m)continue;const bins=[0,0,0,0,0,0],cells=m.decisions.map((d,i)=>{
+   const score=clamp(Math.round(d.score*100),-100,100),tier=!d.occupied?5:score>=50?0:score>=12?1:score<=-50?4:score<=-12?3:2;
+   bins[tier]++;totals[tier]++;
+   return [score,Math.round(d.step*1e5),d.sign,tier,...m.centers[i].map(x=>Math.round(x*1e4)/1e4)]
+  });rows.push({id:l.id,p:m.centers[Math.floor(m.count/2)],bins,cells,closed:!!l.closed})}
+  return {day:w.days,totals,rows}
  }
  function updateGameSieges(w,model){
   w.sieges??={};w.defenseStats??={city:0,river:0,mountain:0,held:0,defensive:0};
   for(const v of model.values){
    if(v.terrain.river)w.defenseStats.river++;if(v.terrain.mountain)w.defenseStats.mountain++;
-   const d=sectorDecision(v,w.auto[w.a],w.auto[w.b]);if(!d.sign)w.defenseStats.held++;if((v.terrain.city||v.terrain.river||v.terrain.mountain||v.terrain.fort)&&v.a>0&&v.b>0)w.defenseStats.defensive++;
+   const d=sectorDecision(v,...atlasAutoFlags(w));if(!d.sign)w.defenseStats.held++;if((v.terrain.city||v.terrain.river||v.terrain.mountain||v.terrain.fort)&&v.a>0&&v.b>0)w.defenseStats.defensive++;
    const fort=v.terrain.fort;if(fort&&fort.lastBattle!==S.time&&v.fortSide){const attacker=-v.fortSide,enabled=w.auto[attacker===1?w.a:w.b],m=gameCombatModifiers(v,attacker);if(enabled&&m.pressure>-.22&&(attacker===1?v.frontA:v.frontB)>.001){fort.lastBattle=S.time;fort.integrity=Math.max(0,fort.integrity-(.015+.045*Math.max(0,m.pressure)));}}if(!v.cityKey)continue;w.defenseStats.city++;
    const c=v.terrain.city,owner=rawControl(c.p);if(owner!==w.a&&owner!==w.b)continue;
    const defending=owner===w.a?1:-1,attacking=-defending,m=gameCombatModifiers(v,attacking),enabled=w.auto[attacking===1?w.a:w.b];
@@ -8583,13 +8605,13 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
  }
  const oGroup=o=>o.group||o.id;function advance(w,l,working,forces,batch){
   const old=l.p;if(old.length<2)return 0;const supported=atlasFrontSupport(w,l,batch?.groupIndex),next=old.map(p=>p.slice()),moved=old.map(()=>0),closed=!!l.closed||old.length>3&&dist(old[0],old[old.length-1])<1e-6;
-  const candidates=new Map();const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),autoA=w.auto[w.a]&&w.stance?.[w.a]!=='withdraw'&&country(w.a)?.mode!=='정지',autoB=w.auto[w.b]&&w.stance?.[w.b]!=='withdraw'&&country(w.b)?.mode!=='정지',model=sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
+  const candidates=new Map();const active=w.orders.filter(o=>o.line===l.id&&o.status!=='cancelled'),[autoA,autoB]=atlasAutoFlags(w),model=batch?.models?.get(l.id)||sectorModel(w,l,batch?.groupIndex);updateGameSieges(w,model);
   const lengths=[0];for(let i=1;i<old.length;i++)lengths.push(lengths[i-1]+dist(old[i-1],old[i]));
   const total=lengths[lengths.length-1]||1;
   for(let i=0;i<old.length;i++){
    if(closed&&i===old.length-1)continue;
    const p=old[i],span=Math.min(4,Math.max(1,Math.floor((old.length-1)/5))),left=closed?(i-span+old.length-1)%(old.length-1):Math.max(0,i-span),right=closed?(i+span)%(old.length-1):Math.min(old.length-1,i+span),n=normal(old[left],old[right]);
-   const v=model.at(lengths[i]/total),d=sectorDecision(v,autoA,autoB),order=active.find(o=>i>=o.first&&i<=o.last);
+   const v=model.at(lengths[i]/total),d=model.decisionAt?model.decisionAt(lengths[i]/total):sectorDecision(v,autoA,autoB),order=active.find(o=>i>=o.first&&i<=o.last);
    let side,goal,step;
    if(order){
     side=order.side;const sign=side===w.a?1:-1;
@@ -8658,7 +8680,7 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
     const a=union(subtract(oldA,pb),pa),b=working.domain?subtract(working.domain,a):union(subtract(oldB,pa),pb);working[w.a]=a;working[w.b]=b}
    S.occ.push(...patches);for(const p of patches)w.taken[p.owner]=(w.taken[p.owner]||0)+1;
    for(const m of batch.moves){for(const stroke of m.strokes)if(patches.some(p=>p.owner===stroke.owner))turnMotion.push(stroke);for(const o of m.active){let sum=0;for(let i=o.first;i<=o.last;i++)sum+=dist(m.next[i],o.targets[i-o.first]);o.remaining=sum/(o.last-o.first+1);o.progress=clamp(1-o.remaining/Math.max(o.initial,.000001),0,1);if(o.remaining<1e-6){o.status='reached';o.progress=1}}}
-   return batch.moves.reduce((n,m)=>n+m.movement,0)
+   batch.appliedOwners=new Set(patches.map(p=>p.owner));return batch.moves.reduce((n,m)=>n+m.movement,0)
   }catch(e){w.geometryError=String(e.message||e);return 0}
  }
  // Ownership and its exact polygon contact line commit as one transaction.
@@ -8675,11 +8697,11 @@ function effectiveForce(w,side,f){const rows=w.personnel?.[side];if(!rows)return
   }
   compactWar(w);return changed
  }
- const territoryCache=new WeakMap();function warTurn(){timedPhase('상태',state);timedPhase('기타',()=>{fortDay();moveCompanies();resolveCompanyOperations();assignCompanies()});for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);const stale=atlasValidateAssignments(w,lines);if(mobilizationDay(w,lines))continue;if(stale&&lines.length)syncAutoCompanies(w,false);gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);personnelDay(w,lines);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
-const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.line)continue;let row=groupIndex.get(g.line);if(!row)groupIndex.set(g.line,row=[]);row.push(g)}const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex};timedPhase('전선연산',()=>{for(const l of lines)advance(w,l,working,null,batch)});w.stats.changes=timedPhase('다각형·경계',()=>commitAndReconcile(w,batch,working,lines,entry?.box||beforeBox));if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w);
+ const territoryCache=new WeakMap();function warTurn(){timedPhase('상태',state);timedPhase('기타',()=>{fortDay();moveCompanies();resolveCompanyOperations();assignCompanies()});for(const w of S.wars.filter(w=>w.active)){w.days++;let lines=ensure(w);const stale=atlasValidateAssignments(w,lines);if(mobilizationDay(w,lines)){delete w.sectorReport;continue;}if(stale&&lines.length)syncAutoCompanies(w,false);gameCityState(w);updateRoadAssembly(w);if(lines.length&&w.autoCompanySignature!==autoSignature(w))syncAutoCompanies(w);pocketUnits(w,lines);supplyTick(w);gameStance(w);roleDaily(w);const daily=atlasDailySectors(w,lines);w.sectorReport=atlasSectorReport(w,lines,daily.models);personnelDay(w,lines,daily);updateCompanyStrength(w);w.pocketStats=pocketAttrition(w);w.defenseStats={city:0,river:0,mountain:0,held:0,defensive:0};delete w.geometryError;w.stats={front:lines.length,changes:0,losses:Object.values(w.personnel).reduce((n,rows)=>n+Object.values(rows).reduce((x,r)=>x+r.dailyLost,0),0)};if(!w.auto[w.a]&&!w.auto[w.b]){syncAutoCompanies(w,true);continue;}const beforeBox=lineBounds(lines,.15);if(beforeBox){let working=null,entry=territoryCache.get(w);const baseVersion=JSON.stringify(S.base);if(entry&&entry.geo===G.countries&&entry.claims===S.claims&&entry.claimCount===S.claims.length&&entry.occ===S.occ&&entry.occCount===S.occ.length&&entry.base===baseVersion&&entry.box[0]<=beforeBox[0]&&entry.box[1]<=beforeBox[1]&&entry.box[2]>=beforeBox[2]&&entry.box[3]>=beforeBox[3])working=entry.working;else try{const box=lineBounds(lines,.85),a=region(w.a,box),b=region(w.b,box);const domain=union(a,b);working={[w.a]:a,[w.b]:subtract(domain,a),domain};entry={box,working,geo:G.countries,claims:S.claims,claimCount:S.claims.length,base:baseVersion};territoryCache.set(w,entry)}catch(e){w.geometryError=String(e.message||e);entry=null;territoryCache.delete(w)}
+const batch={groups:{[w.a]:[],[w.b]:[]},moves:[],groupIndex:daily.index,models:daily.models};timedPhase('전선연산',()=>{for(const l of lines)advance(w,l,working,null,batch)});w.stats.changes=timedPhase('다각형·경계',()=>commitAndReconcile(w,batch,working,lines,entry?.box||beforeBox));if(w.stats.changes&&batch.appliedOwners&&w.sectorReport){const rows=new Map(w.sectorReport.rows.map(r=>[r.id,r]));for(const m of batch.moves){const r=rows.get(m.l.id);if(!r)continue;r.strokes=[0,0];for(const q of m.strokes)if(batch.appliedOwners.has(q.owner))r.strokes[q.owner===w.a?0:1]++}}if(entry){entry.occ=S.occ;entry.occCount=S.occ.length}if(w.stats.changes){allocationCache.delete(w);
    const finalLines=w.lines||[];
    for(let i=turnMotion.length-1;i>=0;i--)if(turnMotion[i].war===w.id&&!turnMotion[i].brush&&!atlasMotionFollowsFront(turnMotion[i],finalLines))turnMotion.splice(i,1);
-  }}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 전선 변화',terrain:'벡터 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
+  }}atlasValidateAssignments(w,w.lines||[]);atlasCoverageJobs(w,w.lines||[]);syncAutoCompanies(w,true);w.commandStats=atlasCommandSummary(w);if(w.stats.changes)gameCityState(w);if(w.stats.changes&&lines.length){S.battles.unshift({id:uid(),date:date(),front:w.id,name:name(w.a)+' / '+name(w.b)+' 국지 전선 변화 · '+(w.sectorReport?.rows||[]).reduce((n,r)=>n+(r.strokes?.[0]||0),0)+' / '+(w.sectorReport?.rows||[]).reduce((n,r)=>n+(r.strokes?.[1]||0),0)+' 공세 획',terrain:'다각형 접촉선',won:true,loss:w.stats.losses,p:lines[0].p[Math.floor(lines[0].p.length/2)]});if(S.battles.length>300)S.battles.pop()}}assignCompanies()}
 
  let gameRoadCache=null;
 
@@ -8704,4 +8726,4 @@ const groupIndex=new Map();for(const g of S.companyGroups){if(g.war!==w.id||!g.l
  }
 
 let epoch=-1,turnMotion=[],phaseMetrics={};function timedPhase(k,fn){const t=performance.now();try{return fn()}finally{phaseMetrics[k]=(phaseMetrics[k]||0)+performance.now()-t}}
-self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready',build:'6.26.0'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,nationalReserves:S.nationalReserves,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
+self.onmessage=e=>{const m=e.data;try{if(m.type==='init'){G.countries=m.geo.countries;G.rivers=m.geo.rivers;geographyEngine.reindex();geographyEngine.indexRivers();epoch=-1;self.postMessage({type:'ready',build:'6.27.0'});return}if(m.type!=='step')return;if(m.state){S=m.state;epoch=m.epoch}if(!S||epoch!==m.epoch)throw Error('worker state mismatch');const beforeOcc=S.occ.slice(),t=performance.now();turnMotion=[];phaseMetrics={};timedPhase('기본',legacyTick);timedPhase('게임',warTurn);let prefix=0;while(prefix<beforeOcc.length&&prefix<S.occ.length&&beforeOcc[prefix]===S.occ[prefix])prefix++;const occDelta=prefix===beforeOcc.length&&prefix===S.occ.length?null:{prefix,tail:S.occ.slice(prefix)};self.postMessage({type:'result',id:m.id,epoch,state:{time:S.time,nationalReserves:S.nationalReserves,standingStock:S.standingStock,standingPlaces:S.standingPlaces,standingStockVersion:S.standingStockVersion,standingSeeded:S.standingSeeded,forts:S.forts,fronts:S.fronts,units:S.units,wars:S.wars,warCells:S.warCells,companyGroups:S.companyGroups,logs:S.logs,battles:S.battles},motion:turnMotion,occDelta,phases:phaseMetrics,ms:performance.now()-t})}catch(e){self.postMessage({type:'error',id:m.id,epoch:m.epoch,message:String(e.stack||e.message||e)})}};
